@@ -203,6 +203,11 @@ class Client:
             yield Error(message=partial)
             return
 
+        # A caller's explicit value wins over the model's configured default.
+        effort = self.registry.options_for(model).reasoning_effort if self.registry else None
+        if effort is not None:
+            kwargs.setdefault("reasoning_effort", effort)
+
         # Repaired here, once, so a provider's encoder never has to know which
         # turns are coherent — that is a fact about midge's history.
         body = provider.encode(

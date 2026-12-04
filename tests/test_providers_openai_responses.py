@@ -105,6 +105,16 @@ def test_the_request_is_stateless_and_asks_for_encrypted_reasoning() -> None:
     assert body["stream"] is True
 
 
+def test_reasoning_effort_is_nested_under_reasoning() -> None:
+    body = _body([UserMessage(content="hi")], reasoning_effort="low")
+    assert body["reasoning"] == {"effort": "low"}
+    assert "reasoning_effort" not in body
+
+
+def test_no_reasoning_block_is_sent_by_default() -> None:
+    assert "reasoning" not in _body([UserMessage(content="hi")])
+
+
 def test_tools_are_flat_and_not_strict() -> None:
     # Strict mode would reject any tool with a defaulted parameter.
     spec = {"name": "read", "description": "d", "parameters": {"type": "object"}}

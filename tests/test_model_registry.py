@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from midge import providers
-from midge.config import ProviderConfig
+from midge.config import ModelOptions, ProviderConfig
 from midge.providers import ModelRegistry, UnknownModel
 
 _BUILT: list[dict[str, Any]] = []
@@ -226,3 +226,26 @@ def test_no_include_usage_leaves_the_adapter_to_declare_it() -> None:
     # None is not False: it means "whatever the adapter says".
     registry = _registry({"m": "svc"}, {"svc": _probe()})
     assert _built(registry, "m").kwargs["capabilities"] is None
+
+
+# --- per-model options ----------------------------------------------------
+
+
+def test_options_are_returned_for_their_model_and_default_otherwise() -> None:
+    registry = ModelRegistry(
+        models={"slow": "p", "fast": "p"},
+        providers={"p": _probe()},
+        options={"slow": ModelOptions(reasoning_effort="low")},
+    )
+    assert registry.options_for("slow") == ModelOptions(reasoning_effort="low")
+    assert registry.options_for("fast") == ModelOptions()
+    assert registry.options_for("unlisted") == ModelOptions()
+
+
+def test_options_are_dropped_with_a_model_whose_provider_is_undefined() -> None:
+    registry = ModelRegistry(
+        models={"orphan": "missing"},
+        providers={},
+        options={"orphan": ModelOptions(reasoning_effort="low")},
+    )
+    assert registry.options_for("orphan") == ModelOptions()

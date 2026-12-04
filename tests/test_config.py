@@ -20,6 +20,7 @@ from midge.config import (
     DEFAULT_PAYLOAD_CHARS,
     Config,
     LogConfig,
+    ModelOptions,
     ProviderConfig,
     RetryConfig,
     SubagentConfig,
@@ -407,6 +408,36 @@ def test_a_wrongly_typed_provider_name_reports_once(tmp_path: Path) -> None:
     config, events = _diagnose(tmp_path, '[models."a"]\nprovider = 3')
     assert events == ["config_value_invalid"]
     assert config.models == {}
+
+
+def test_a_models_reasoning_effort_is_read_into_its_options(tmp_path: Path) -> None:
+    config = _load(
+        tmp_path,
+        project="""
+        [models."local"]
+        provider = "p"
+        reasoning_effort = "low"
+
+        [models."plain"]
+        provider = "p"
+        """,
+    )
+    assert config.models == {"local": "p", "plain": "p"}
+    # A model with nothing set has no entry, rather than an entry of defaults.
+    assert config.model_options == {"local": ModelOptions(reasoning_effort="low")}
+
+
+def test_a_wrongly_typed_reasoning_effort_is_reported_and_ignored(tmp_path: Path) -> None:
+    config, events = _diagnose(tmp_path, '[models."a"]\nprovider = "p"\nreasoning_effort = 2')
+    assert events == ["config_value_invalid"]
+    assert config.models == {"a": "p"}
+    assert config.model_options == {}
+
+
+def test_options_go_with_a_model_that_has_no_provider(tmp_path: Path) -> None:
+    config, events = _diagnose(tmp_path, '[models."a"]\nreasoning_effort = "low"')
+    assert events == ["config_model_provider_missing"]
+    assert config.model_options == {}
 
 
 def test_kind_defaults_to_openai(tmp_path: Path) -> None:

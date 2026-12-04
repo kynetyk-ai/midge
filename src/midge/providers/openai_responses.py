@@ -114,6 +114,7 @@ def encode_body(
     model: str,
     tools: list[dict[str, Any]] | None,
     system: str | None,
+    reasoning_effort: str | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
@@ -126,6 +127,9 @@ def encode_body(
     }
     if system:
         body["instructions"] = system
+    if reasoning_effort is not None:
+        # Chat completions takes a flat `reasoning_effort`; Responses nests it.
+        body["reasoning"] = {"effort": reasoning_effort}
     if tools:
         # Strict mode requires every property to be required, which a tool
         # parameter with a default is not. The API turns it on unless told.

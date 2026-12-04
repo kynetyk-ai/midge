@@ -198,6 +198,17 @@ class ProviderConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ModelOptions:
+    """Request settings for one model, from its `[models.*]` entry.
+
+    Passed to the vendor unchecked, like the model id: the accepted values
+    differ by vendor and change over time.
+    """
+
+    reasoning_effort: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Config:
     model: str = DEFAULT_MODEL
     # Where `model` came from — `MIDGE_MODEL`, `model`, or `""` when nobody set
@@ -236,6 +247,8 @@ class Config:
     # these tables. Writing a `[models]` table is what turns enforcement on.
     providers: Mapping[str, ProviderConfig] = dataclass_field(default_factory=dict)
     models: Mapping[str, str] = dataclass_field(default_factory=dict)
+    # Only for models in `models`; a model with no options is absent.
+    model_options: Mapping[str, ModelOptions] = dataclass_field(default_factory=dict)
 
     @classmethod
     def load(
@@ -243,6 +256,7 @@ class Config:
     ) -> tuple[Config, list[Diagnostic]]:
         merged, diagnostics = _read(config_paths(cwd=cwd, home=home))
         src = _Source(merged, diagnostics)
+        models, model_options = _models(src)
         config = cls(
             model=src.text(None, "model", "MIDGE_MODEL", default=DEFAULT_MODEL),
             model_source=src.origin(None, "model", "MIDGE_MODEL"),
@@ -304,7 +318,8 @@ class Config:
                 ),
             ),
             providers=_providers(src),
-            models=_models(src),
+            models=models,
+            model_options=model_options,
         )
         diagnostics.extend(src.unrecognized())
         if config.providers and (config.provider or config.base_url):
@@ -370,18 +385,28 @@ def _providers(src: _Source) -> dict[str, ProviderConfig]:
     return out
 
 
-def _models(src: _Source) -> dict[str, str]:
-    """Model id -> provider name. A model with no provider is not a model entry."""
-    out: dict[str, str] = {}
-    for name, table in src.tables("models", keys=("provider",)).items():
+def _models(src: _Source) -> tuple[dict[str, str], dict[str, ModelOptions]]:
+    """Model id -> provider name, and model id -> its options.
+
+    A model with no provider is not a model entry, so its options go with it.
+    One pass because `tables` reports unknown keys on every call.
+    """
+    models: dict[str, str] = {}
+    options: dict[str, ModelOptions] = {}
+    for name, table in src.tables("models", keys=("provider", "reasoning_effort")).items():
         raw = table.get("provider")
         provider = _as(src, f"models.{name}.provider", raw, str)
         if provider:
-            out[name] = provider
+            models[name] = provider
+            effort = _as(
+                src, f"models.{name}.reasoning_effort", table.get("reasoning_effort"), str
+            )
+            if effort:
+                options[name] = ModelOptions(reasoning_effort=effort)
         elif raw is None:
             # Only when it is genuinely absent — a wrong type already reported.
             src.report("config_model_provider_missing", {"model": name})
-    return out
+    return models, options
 
 
 def _as(src: _Source, key: str, raw: Any, want: type) -> Any:
