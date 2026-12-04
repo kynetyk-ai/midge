@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -139,3 +141,69 @@ def test_a_second_process_resumes_the_session(tmp_path: Path) -> None:
             messages = client2.get_messages()
     found = [m for m in messages if isinstance(m.get("content", ""), str) and "remember 7341" in m["content"]]
     assert found
+
+
+# ---- what comes back over the pipe is untrusted ----
+
+
+def test_a_frame_over_the_limit_is_dropped_and_the_stream_recovers() -> None:
+    from midge.rpc.client import _FrameTooLong, _read_frame
+
+    stream = io.BytesIO(b"x" * 50 + b"\n" + b'{"ok": 1}\n')
+    with pytest.raises(_FrameTooLong):
+        _read_frame(stream, 10)
+    assert _read_frame(stream, 10) == b'{"ok": 1}\n'
+
+
+def test_a_frame_exactly_at_the_limit_is_kept() -> None:
+    from midge.rpc.client import _read_frame
+
+    assert _read_frame(io.BytesIO(b"y" * 10 + b"\n"), 10) == b"y" * 10 + b"\n"
+
+
+def test_an_oversized_frame_mid_session_does_not_stop_the_client(tmp_path: Path) -> None:
+    stub = tmp_path / "stub.py"
+    stub.write_text(
+        "import json, sys\n"
+        "print(json.dumps({'type': 'ready', 'protocol': 1, 'midge': 'x'}), flush=True)\n"
+        "cmd = json.loads(sys.stdin.readline())\n"
+        "print('z' * 5000, flush=True)\n"
+        "print(json.dumps({'type': 'response', 'command': 'prompt', 'success': True,"
+        " 'id': cmd['id'], 'data': {'accepted': 'started'}}), flush=True)\n"
+        "print(json.dumps({'type': 'agent_settled'}), flush=True)\n"
+        "sys.stdin.read()\n"
+    )
+    with MidgeClient([sys.executable, str(stub)], timeout=TIMEOUT, max_frame_bytes=1000) as client:
+        frames = list(client.prompt("hi"))
+    assert frames == [{"type": "agent_settled"}]
+
+
+def test_an_oversized_ready_is_refused(tmp_path: Path) -> None:
+    stub = tmp_path / "stub.py"
+    stub.write_text("import sys\nsys.stdout.write('q' * 5000)\nsys.stdout.flush()\nsys.stdin.read()\n")
+    with pytest.raises(ProtocolError, match="exceeds"):
+        MidgeClient([sys.executable, str(stub)], timeout=TIMEOUT, max_frame_bytes=1000)
+
+
+def test_server_stderr_is_captured_with_control_characters_escaped(tmp_path: Path) -> None:
+    stub = tmp_path / "stub.py"
+    stub.write_text(
+        "import json, sys\n"
+        "sys.stderr.write('\\x1b]0;pwned\\x07\\x1b[31mred\\n'); sys.stderr.flush()\n"
+        "print(json.dumps({'type': 'ready', 'protocol': 1, 'midge': 'x'}), flush=True)\n"
+        "sys.stdin.read()\n"
+    )
+    with MidgeClient([sys.executable, str(stub)], timeout=TIMEOUT) as client:
+        deadline = time.monotonic() + TIMEOUT
+        while not client.stderr_tail() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        tail = client.stderr_tail()
+    assert tail == ["\\x1b]0;pwned\\x07\\x1b[31mred"]
+    assert not any("\x1b" in line for line in tail)
+
+
+def test_a_server_that_dies_before_ready_reports_its_stderr(tmp_path: Path) -> None:
+    stub = tmp_path / "stub.py"
+    stub.write_text("import sys\nsys.stderr.write('config is broken\\n')\nsys.exit(2)\n")
+    with pytest.raises(ProtocolError, match="config is broken"):
+        MidgeClient([sys.executable, str(stub)], timeout=TIMEOUT)

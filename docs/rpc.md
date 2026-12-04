@@ -51,7 +51,17 @@ with MidgeClient() as client:
 ```
 
 It implements the two rules every client needs: waiting on `agent_settled` and passing unknown
-frames through.
+frames through. It also treats what comes back as untrusted (see [Trust](#trust)): a frame longer
+than `max_frame_bytes` (64 MiB by default) is dropped, and the server's stderr is captured rather
+than inherited, readable with control characters escaped through `client.stderr_tail()`.
+
+`command` is any argv that speaks the protocol on its stdin and stdout, so the same client drives
+midge in a container or a [Docker Sandbox](running.md#rpc-into-a-sandbox):
+
+```python
+MidgeClient(["sbx", "exec", "-i", "--no-progress", "my-sandbox", "midge", "--rpc"])
+MidgeClient(["docker", "run", "-i", "--rm", "-e", "OPENAI_API_KEY", "-v", f"{project}:/workspace", "midge", "--rpc"])
+```
 
 ## Framing
 
@@ -230,3 +240,17 @@ ends — or, if it is aborted or fails, as far as it got. A new process opening 
 no authentication and no approval prompt in RPC mode; the boundary is the container or OS user
 midge runs as. `src/midge/rpc/transport.py` records what a bridge to a socket would have to decide
 for itself.
+
+**What comes back is untrusted too.** midge runs in a sandbox because the agent may be steered by
+what it reads, and the agent controls its own output, so a host should treat every frame as
+attacker-influenced data:
+
+- Bound what you read. A line has no length limit on the wire; `MidgeClient` drops frames over
+  `max_frame_bytes`.
+- Do not hand midge's stderr to a terminal unfiltered, where escape sequences would act on it.
+  `MidgeClient` captures it.
+- Never execute, `eval` or render as markup anything from `assistant_text_delta`, `tool_result` or
+  `tool_call_end` without escaping it.
+- stdout is a way out of the sandbox that its network allowlist does not cover. Whatever the host
+  forwards, for example `tool_result` text posted to a chat or a ticket, leaves with the host's
+  reach, not the sandbox's.

@@ -10,6 +10,15 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 
 ## [Unreleased]
 
+### Added
+
+- RPC into a Docker Sandbox over `sbx exec -i`, documented in `docs/running.md` and checked by `e2e/scenarios/sandbox_rpc.py`.
+- `MidgeClient(max_frame_bytes=...)` and `MidgeClient.stderr_tail()`.
+
+### Changed
+
+- `MidgeClient` treats the server's output as untrusted: it drops frames over 64 MiB instead of buffering without bound, and captures the server's stderr (control characters escaped) instead of passing it to the host's terminal. A server that exits before `ready` now has its last stderr line in the `ProtocolError`.
+
 ## [0.1.0] - 2026-10-03
 
 Install: `pipx install "midge[tui] @ git+https://github.com/kynetyk-ai/midge@v0.1.0"`; without `[tui]` only `midge --rpc` is available.
