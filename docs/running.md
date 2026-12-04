@@ -103,6 +103,29 @@ sbx run --name midge-myproj                  # re-attach later
 
 **The sandbox does not cover what the agent leaves in the project.** The agent can write the project's `.midge/config.toml` and `.agents/extensions/`, and a later `midge` run *on the host* in that directory honours them with your privileges and your real key: extensions run at startup, tool approval can be off, and a provider can be pointed at another server (see [SECURITY.md](../SECURITY.md#threat-model)). The same goes for anything else the host runs from the project, such as `.git/hooks` or a `Makefile`. For unattended runs, prefer `--clone` below, so the agent never writes to your working tree and you review its work as branches. Otherwise, check `.midge/` and `.agents/` before running `midge` on the host in a directory a sandbox has written to.
 
+### RPC into a sandbox
+
+`sbx exec -i` without `-t` connects a host process to a command in the sandbox over plain pipes, the
+way `docker run -i` does, so midge's RPC server needs no FIFO and no terminal:
+
+```bash
+sbx create --name midge-myproj ~/coding/midge/sandbox/midge ~/code/my-project   # once
+sbx exec -i --no-progress midge-myproj midge --rpc                                # one session per exec
+```
+
+- **Never pass `-t`.** A TTY echoes input into the protocol stream, turns `\n` into `\r\n`, caps a
+  line at about 4 KiB and never delivers EOF.
+- **`--no-progress`** keeps `sbx`'s own output away from the protocol when `exec` has to start a
+  stopped sandbox first.
+- The command runs in the project, as the `agent` user, with the sandbox's proxy settings and key
+  placeholder already in its environment; no `bash -c` is needed.
+- Closing stdin ends midge. If the host process dies, even by SIGKILL, midge in the sandbox goes with
+  it, so nothing is orphaned. Each `exec` is one process and one session; `--continue` or
+  `open_session` resumes a previous one.
+- From Python, pass the same argv to [`MidgeClient`](rpc.md#client).
+
+`e2e/scenarios/sandbox_rpc.py` checks all of this against the real kit.
+
 With `--clone`, the agent works on a private clone of the host repository and cannot touch your working tree. Its branches are fetched from a `sandbox-NAME` remote that `sbx` adds to the host repository ([Docker's git workflow](https://docs.docker.com/ai/sandboxes/workflows/git/)):
 
 ```bash

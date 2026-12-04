@@ -2,21 +2,37 @@
 
 Standard library only: a program that embeds midge speaks to it over a pipe
 and should not need midge's dependencies. The wire protocol is `docs/rpc.md`.
+
+Everything that comes back over the pipe is untrusted. midge usually runs in a
+sandbox precisely because the agent may be steered by what it reads, and the
+agent controls its own output, so the client bounds every line it reads and
+never lets the server's stderr reach the host's terminal unfiltered.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import subprocess
 import sys
 import threading
+from collections import deque
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from queue import Empty, Queue
 from typing import IO, Any
 
+_logger = logging.getLogger(__name__)
+
 SUPPORTED_PROTOCOLS: frozenset[int] = frozenset({1})
+
+# Four times what midge accepts *in* (16 MiB): a legitimate response such as
+# `get_messages` can outgrow any one command, but a hostile server must not be
+# able to make the host buffer without bound.
+MAX_FRAME_BYTES = 64 * 1024 * 1024
+STDERR_LINES = 200
+_STDERR_LINE_BYTES = 8192
 
 
 class ProtocolError(Exception):
@@ -36,6 +52,10 @@ class MidgeClient:
     """Talk to a `midge --rpc` subprocess over stdio pipes.
 
     Use as a context manager, or call `close()` when done.
+
+    The server's stderr is captured, not inherited: `stderr_tail()` returns its
+    last lines with control characters escaped, so a sandboxed agent cannot
+    write terminal escape sequences to whoever is running the host.
     """
 
     def __init__(
@@ -45,6 +65,7 @@ class MidgeClient:
         cwd: str | Path | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float = 30.0,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
     ) -> None:
         if command is None:
             exe = shutil.which("midge")
@@ -54,11 +75,18 @@ class MidgeClient:
             list(command),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
+            stderr=subprocess.PIPE,
             cwd=str(cwd) if isinstance(cwd, Path) else cwd,
             env=dict(env) if env else None,
         )
         self._timeout = timeout
+        self._max_frame = max_frame_bytes
+        self._stderr: deque[str] = deque(maxlen=STDERR_LINES)
+        assert self._proc.stderr is not None
+        stderr_reader = threading.Thread(
+            target=self._drain_stderr, args=(self._proc.stderr,), daemon=True
+        )
+        stderr_reader.start()
         self._id_counter = 0
         self._waiters: dict[str, Queue[dict[str, Any]]] = {}
         self._waiters_lock = threading.Lock()
@@ -68,10 +96,15 @@ class MidgeClient:
         # Read the ready frame synchronously
         assert self._proc.stdout is not None
         try:
-            ready_frame = _read_ready(self._proc.stdout, timeout)
-        except ProtocolError:
+            ready_frame = _read_ready(self._proc.stdout, timeout, max_frame_bytes)
+        except ProtocolError as e:
             self._proc.kill()
             self._proc.wait()
+            # A server that died before `ready` usually said why on stderr.
+            stderr_reader.join(timeout=1.0)
+            tail = self.stderr_tail()
+            if tail:
+                raise ProtocolError(f"{e}; server stderr: {tail[-1]}") from None
             raise
 
         proto = ready_frame.get("protocol")
@@ -90,17 +123,38 @@ class MidgeClient:
 
     def _reader(self) -> None:
         assert self._proc.stdout is not None
-        for line in self._proc.stdout:
+        while True:
+            try:
+                line = _read_frame(self._proc.stdout, self._max_frame)
+            except _FrameTooLong as e:
+                # Dropped rather than fatal: the stream is back on a line
+                # boundary, and a request waiting on this frame times out.
+                _logger.warning("rpc_client_frame_too_long size=%d limit=%d", e.size, e.limit)
+                continue
+            if not line:
+                break
             line = line.strip()
             if not line:
                 continue
             try:
                 frame = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
-            self._dispatch(frame)
+            if isinstance(frame, dict):
+                self._dispatch(frame)
 
         self._events.put(None)
+
+    def _drain_stderr(self, err: IO[bytes]) -> None:
+        while True:
+            chunk = err.readline(_STDERR_LINE_BYTES)
+            if not chunk:
+                return
+            self._stderr.append(_printable(chunk.decode("utf-8", errors="replace").rstrip("\r\n")))
+
+    def stderr_tail(self) -> list[str]:
+        """The server's most recent stderr lines, control characters escaped."""
+        return list(self._stderr)
 
     def _dispatch(self, frame: dict[str, Any]) -> None:
         if frame.get("type") == "response" and "id" in frame:
@@ -130,7 +184,7 @@ class MidgeClient:
         with self._waiters_lock:
             self._waiters[rid] = q
         payload = json.dumps({"id": rid, "type": type, **params})
-        self._proc.stdin.write(payload + "\n")
+        self._proc.stdin.write(payload.encode("utf-8") + b"\n")
         self._proc.stdin.flush()
         try:
             frame = q.get(timeout=self._timeout)
@@ -219,28 +273,58 @@ class MidgeClient:
         self.close()
 
 
-def _read_ready(out: IO[str], timeout: float) -> dict[str, Any]:
+class _FrameTooLong(Exception):
+    def __init__(self, size: int, limit: int) -> None:
+        super().__init__(f"frame of at least {size} bytes exceeds the {limit}-byte limit")
+        self.size = size
+        self.limit = limit
+
+
+def _read_frame(out: IO[bytes], limit: int, *, drain: bool = True) -> bytes:
+    """One line of at most `limit` bytes, or `_FrameTooLong`.
+
+    `readline()` with no size would buffer a newline-free stream until memory
+    runs out, which is exactly what a hostile server would send. With `drain`
+    the rest of the line is consumed in bounded reads, so the next call starts
+    on a line boundary; without it the caller is giving up on the stream.
+    """
+    line = out.readline(limit + 1)
+    if len(line) <= limit or line.endswith(b"\n"):
+        return line
+    size = len(line)
+    while drain and line and not line.endswith(b"\n"):
+        line = out.readline(limit)
+        size += len(line)
+    raise _FrameTooLong(size, limit)
+
+
+def _printable(text: str) -> str:
+    return "".join(c if c.isprintable() or c == "\t" else f"\\x{ord(c):02x}" for c in text)
+
+
+def _read_ready(out: IO[bytes], timeout: float, limit: int = MAX_FRAME_BYTES) -> dict[str, Any]:
     """Read the first ready line from the process stdout.
 
-    Uses a separate thread so we can block-read from a text-mode file
-    and enforce the timeout. Raises ``ProtocolError`` on timeout or a
-    non-ready frame.
+    Uses a separate thread so we can block-read and enforce the timeout.
+    Raises ``ProtocolError`` on timeout or a non-ready frame.
     """
-    result: list[dict[str, Any]] = []
+    result: list[Any] = []
     exc: list[Exception] = []
 
     def _do() -> None:
         try:
-            line = out.readline()
+            line = _read_frame(out, limit, drain=False)
             if line:
                 try:
                     result.append(json.loads(line.strip()))
-                except json.JSONDecodeError as e:
+                except (json.JSONDecodeError, UnicodeDecodeError) as e:
                     exc.append(ProtocolError(f"first frame is not JSON: {e}"))
+        except _FrameTooLong as e:
+            exc.append(ProtocolError(str(e)))
         except Exception as e:
             exc.append(e)
 
-    t = threading.Thread(target=_do)
+    t = threading.Thread(target=_do, daemon=True)
     t.start()
     t.join(timeout=timeout)
 
@@ -251,6 +335,7 @@ def _read_ready(out: IO[str], timeout: float) -> dict[str, Any]:
     if not result:
         raise ProtocolError("server produced no output")
     frame = result[0]
-    if frame.get("type") != "ready":
-        raise ProtocolError(f"expected ready frame, got {frame.get('type')!r}")
+    if not isinstance(frame, dict) or frame.get("type") != "ready":
+        got = frame.get("type") if isinstance(frame, dict) else type(frame).__name__
+        raise ProtocolError(f"expected ready frame, got {got!r}")
     return frame

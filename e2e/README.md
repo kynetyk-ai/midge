@@ -26,6 +26,14 @@ RPC transcripts are mounted to `e2e/.state/rpc-sessions/` on the host, so
 they survive `up` — which is what makes "restart, then `open_session`" a thing
 you can test rather than a thing the container forgets.
 
+## RPC into a Docker Sandbox
+
+`scenarios/sandbox_rpc.py` does not use this container. It builds the real kit in `sandbox/midge/`,
+connects with `sbx exec -i` the way an embedder would, and removes the sandbox afterwards (`--keep`
+leaves it). It needs `sbx` and a running Docker daemon; the real-model turn also needs
+`sbx secret set openai`, and is reported as SKIP without it. The server is the release pinned in
+`midge.yaml`; the client is this checkout's, loaded by path as a vendoring host would.
+
 ## Driving the TUI
 
 The RPC scenarios are blind to anything that only exists on a screen. Two ways in.
