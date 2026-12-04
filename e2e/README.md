@@ -30,8 +30,11 @@ you can test rather than a thing the container forgets.
 
 `scenarios/sandbox_rpc.py` does not use this container. It builds the real kit in `sandbox/midge/`,
 connects with `sbx exec -i` the way an embedder would, and removes the sandbox afterwards (`--keep`
-leaves it). It needs `sbx` and a running Docker daemon; the real-model turn also needs
-`sbx secret set openai`, and is reported as SKIP without it. The server is the release pinned in
+leaves it). It needs `sbx` and a running Docker daemon. The real-model turn also needs the key,
+and is reported as SKIP without it. Two steps, both in your own terminal: store **only** the key
+(`sbx secret set openai`, pasting `sk-…` without an `OPENAI_API_KEY=` prefix), then run `sbx create`
+on the kit once *interactively* and approve the `openai` binding. A `--no-input` create never makes
+the binding, so the proxy sends the placeholder. The server is the release pinned in
 `midge.yaml`; the client is this checkout's, loaded by path as a vendoring host would.
 
 ## Driving the TUI

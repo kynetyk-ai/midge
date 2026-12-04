@@ -208,7 +208,9 @@ def client_session() -> None:
         errors = [f for f in frames if f["type"] == "error"]
         if errors and "401" in errors[0].get("message", ""):
             report("SKIP", "a real-model turn with a tool call",
-                   "no OpenAI credential bound (sbx secret set openai); the proxy path did reach OpenAI")
+                   "OpenAI refused the key (401); the proxy path did reach OpenAI. Check that "
+                   "`sbx secret ls` has a global openai secret holding only the key, and that the "
+                   "kit has a binding (`sbx create` warns 'no binding authorizes openai' if not)")
         else:
             tools = [f for f in frames if f["type"] == "tool_result" and "agent" not in f]
             text = "".join(f["delta"] for f in frames if f["type"] == "assistant_text_delta")
