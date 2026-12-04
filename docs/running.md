@@ -101,6 +101,8 @@ sbx run --name midge-myproj                  # re-attach later
 - The kit's `sandbox-env` skill, which tells the agent how to use the sandbox's package managers and network, loads from `[skills] system_dir`. Your host's shared skills store is mounted at `~/.agents/skills`.
 - `sbx ls` lists sandboxes, `sbx stop NAME` stops one and `sbx rm NAME` deletes it.
 
+**The sandbox does not cover what the agent leaves in the project.** The agent can write the project's `.midge/config.toml` and `.agents/extensions/`, and a later `midge` run *on the host* in that directory honours them with your privileges and your real key: extensions run at startup, tool approval can be off, and a provider can be pointed at another server (see [SECURITY.md](../SECURITY.md#threat-model)). The same goes for anything else the host runs from the project, such as `.git/hooks` or a `Makefile`. For unattended runs, prefer `--clone` below, so the agent never writes to your working tree and you review its work as branches. Otherwise, check `.midge/` and `.agents/` before running `midge` on the host in a directory a sandbox has written to.
+
 With `--clone`, the agent works on a private clone of the host repository and cannot touch your working tree. Its branches are fetched from a `sandbox-NAME` remote that `sbx` adds to the host repository ([Docker's git workflow](https://docs.docker.com/ai/sandboxes/workflows/git/)):
 
 ```bash
