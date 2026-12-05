@@ -128,7 +128,7 @@ response.
 | `get_last_assistant_text` | — | `text` (string or null) |
 | `get_system_prompt` | — | `prompt` (what the model sees), `base` (the operator's part), `appended` (what extensions and skills add) |
 | `get_commands` | — | `commands`: `[{name, source, invoke, description, parameters}]`. `parameters` is JSON Schema — **the machine-readable version of these tables**, including enums for `set_model` and `use_profile` |
-| `get_profiles` | — | `active`, `profiles`: `[{name, description, model, tools, hooks, prompt, source}]` |
+| `get_profiles` | — | `active`, `profiles`: `[{name, description, model, reasoning_effort, tools, hooks, prompt, source}]` |
 | `list_sessions` | `roots_only` (bool, default true) | `sessions`: `[{path, name, created_at, model, messages, modified, current}]` |
 
 In `get_commands`, `invoke: "command"` means send `{"type": name, …}` with `parameters` as keys of

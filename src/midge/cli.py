@@ -369,6 +369,7 @@ def main(argv: list[str] | None = None) -> None:
 
     discovered_tools = registry
     active = profiles.get(selected) if selected is not None else None
+    reasoning_effort = active.reasoning_effort if active is not None else None
     if active is not None:
         durable = active.prompt
         model = active.model or model
@@ -442,6 +443,7 @@ def main(argv: list[str] | None = None) -> None:
         tools=registry,
         system_prompt=full_prompt,
         hooks=hooks,
+        reasoning_effort=reasoning_effort,
         repeat_limit=config.agent.repeat_limit,
     )
     if session is not None:

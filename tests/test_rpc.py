@@ -1603,6 +1603,7 @@ async def test_get_profiles_returns_what_was_discovered(tmp_path: Path) -> None:
             "name": "reviewer",
             "description": "Reviews recent work.",
             "model": None,
+            "reasoning_effort": None,
             "tools": ["read"],
             "hooks": [],
             "prompt": "Assume it is wrong.",

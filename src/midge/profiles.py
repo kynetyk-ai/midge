@@ -71,6 +71,9 @@ class Profile:
     # running", which is a real and common choice — a profile is often a prompt
     # and a toolset with no opinion about the provider.
     model: str = ""
+    # Sent with every request made under this profile, overriding the model's
+    # `[models.*]` default. Unchecked, like the model id.
+    reasoning_effort: str | None = None
     tools: tuple[str, ...] = ()
     # A decision for *every* discovered hook source, keyed by the extension
     # file's stem — which is what `load_extensions` stamps on every registration
@@ -166,6 +169,14 @@ def _problems(
         out.append(Diagnostic("profile_invalid", {"name": profile.name or "-"}))
         # Nothing below can say anything useful about a profile this broken.
         return out
+    effort = profile.reasoning_effort
+    if effort is not None and not (isinstance(effort, str) and effort.strip()):
+        out.append(
+            Diagnostic(
+                "profile_reasoning_effort_invalid",
+                {"profile": profile.name, "value": repr(effort)},
+            )
+        )
     out.extend(
         Diagnostic("profile_tool_unknown", {"profile": profile.name, "tool": name})
         for name in profile.tools
