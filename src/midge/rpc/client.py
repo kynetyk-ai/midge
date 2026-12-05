@@ -217,6 +217,18 @@ class MidgeClient:
             if frame.get("type") == "agent_settled":
                 return
 
+    def set_host_requests(self, kinds: list[str]) -> list[str]:
+        """Declare the request kinds this host answers; an empty list turns them off."""
+        data = self.request("set_host_requests", kinds=kinds)
+        return data["kinds"]
+
+    def respond(self, request_id: str, payload: Any = None, *, error: str | None = None) -> None:
+        """Answer a `host_request` frame with a payload, or with an error."""
+        if error is not None:
+            self.request("host_response", request_id=request_id, error=error)
+        else:
+            self.request("host_response", request_id=request_id, payload=payload)
+
     def abort(self) -> list[dict[str, Any]]:
         """Abort the running turn. Returns dropped queued messages."""
         data = self.request("abort")

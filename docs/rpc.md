@@ -120,7 +120,7 @@ response.
 
 | Command | Parameters | `data` |
 |---|---|---|
-| `get_state` | — | `model`, `streaming`, `session` (path or null), `session_name`, `messages` (count), `protocol`, `midge` |
+| `get_state` | — | `model`, `streaming`, `session` (path or null), `session_name`, `messages` (count), `protocol`, `midge`, `host_requests` (the declared kinds, see [Host requests](#host-requests)) |
 | `get_messages` | — | A **list** of messages, each as stored in the transcript |
 | `get_last_assistant_text` | — | `text` (string or null) |
 | `get_system_prompt` | — | `prompt` (what the model sees), `base` (the operator's part), `appended` (what extensions and skills add) |
@@ -156,6 +156,17 @@ the turn is using; the others take effect from the next request.
 `open_session` restores the transcript's history and base system prompt and keeps the running
 model. `recorded_model` is the model the transcript last recorded, and `model_differs` says whether
 it differs from `model`, so a client can offer `set_model`.
+
+### Answering host requests
+
+| Command | Parameters | `data` on success |
+|---|---|---|
+| `set_host_requests` | `kinds` (list of strings matching `^[a-z][a-z0-9_.]*$`; empty turns the channel off) | `kinds`: the kinds now accepted, sorted |
+| `host_response` | `request_id`, and exactly one of `payload` (any JSON value) or `error` (non-empty string) | `request_id` |
+
+Both may be sent at any time, including while a turn is running. A `host_response` for a request
+that is not pending (already answered, timed out, cancelled, or never sent) is refused with
+`no pending request '<id>'`. See [Host requests](#host-requests).
 
 ### Refusals
 
@@ -215,6 +226,21 @@ Guarantees a client can rely on:
 - Tool calls in one model response that change state run one at a time, in order; read-only ones
   may overlap. Each `tool_result` carries the `tool_call_id` it answers.
 
+### Host requests
+
+An extension tool can ask the host a question and wait for the answer (see [host requests](host.md)).
+The channel is off until the client declares the kinds it answers with `set_host_requests`; until
+then, and for any kind not declared, the tool is told at once that no host is available and no
+frame is sent.
+
+| Frame | Fields | When |
+|---|---|---|
+| `host_request` | `request_id`, `kind`, `payload` (object), `tool_call_id` (the call that is waiting, or null) | A tool is waiting for the host. Answer with `host_response` |
+| `host_request_cancelled` | `request_id`, `reason` (`aborted` or `timeout`) | The tool stopped waiting: the turn was aborted, or the tool's timeout passed. A later `host_response` for it is refused |
+
+Several requests may be pending at once, from tools that run concurrently. `tool_call_id` matches
+the `id` of a `tool_call_end` frame, or of a sub-agent's call when a sub-agent's tool asks.
+
 ### From a sub-agent
 
 A frame produced by a nested agent (a `spawn_*` tool) carries an `agent` envelope:
@@ -251,6 +277,9 @@ attacker-influenced data:
   `MidgeClient` captures it.
 - Never execute, `eval` or render as markup anything from `assistant_text_delta`, `tool_result` or
   `tool_call_end` without escaping it.
+- A `host_request` is the agent asking, not evidence that anything happened. Answer only the
+  kinds you declared, bound the size of what you accept and send back, and limit how often you
+  answer. The agent controls `payload`.
 - stdout is a way out of the sandbox that its network allowlist does not cover. Whatever the host
   forwards, for example `tool_result` text posted to a chat or a ticket, leaves with the host's
   reach, not the sandbox's.

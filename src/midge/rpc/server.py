@@ -32,6 +32,7 @@ from midge.commands import (
     UseProfileParams,
 )
 from midge.config import SubagentConfig
+from midge.host import CancelReason, HostChannel, bind, bound
 from midge.messages import AssistantMessage, TextContent, UserMessage
 from midge.persistence import Session
 from midge.profiles import ProfileSet
@@ -136,6 +137,9 @@ class RpcServer:
         # command that can stop a runaway — cannot be delivered.
         self._outbox: asyncio.Queue[bytes] = asyncio.Queue(maxsize=OUTBOX_FRAMES)
         self._write: WriteFn | None = None
+        self.host = HostChannel(
+            emit_request=self._emit_host_request, emit_cancelled=self._emit_host_cancelled
+        )
 
     # `Controls.Runner`: what "a run is in flight" means here is a task.
     def busy(self) -> bool:
@@ -176,6 +180,7 @@ class RpcServer:
     async def serve(self, *, read_line: ReadLineFn, write: WriteFn) -> None:
         self._write = write
         pump = asyncio.ensure_future(self._pump())
+        bind(self.host)
         try:
             # First, before any command is read: a client learns what it is
             # talking to without having to ask, and can refuse a protocol it
@@ -235,6 +240,8 @@ class RpcServer:
             pump.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await pump
+            if bound() is self.host:
+                bind(None)
 
     async def _dispatch(self, cmd: dict[str, Any]) -> None:
         cmd_id_raw = cmd.get("id")
@@ -293,6 +300,10 @@ class RpcServer:
                 await self._handle_reload(cmd_id, cmd)
             case "set_session_name":
                 await self._handle_set_session_name(cmd_id, cmd)
+            case "set_host_requests":
+                await self._handle_set_host_requests(cmd_id, cmd)
+            case "host_response":
+                await self._handle_host_response(cmd_id, cmd)
             case _:
                 _logger.warning("rpc_command_unknown type=%r", cmd_type)
                 await self._respond(
@@ -413,7 +424,12 @@ class RpcServer:
         # The versions ride here too, for a client that attached late or did
         # not keep the `ready` frame. Added here, not in `Controls.state()`,
         # because a protocol version is the transport's fact, not the agent's.
-        data = {**self.controls.state(), "protocol": PROTOCOL_VERSION, "midge": __version__}
+        data = {
+            **self.controls.state(),
+            "protocol": PROTOCOL_VERSION,
+            "midge": __version__,
+            "host_requests": self.host.kinds,
+        }
         await self._respond(cmd_id, "get_state", success=True, data=data)
 
     async def _handle_get_last_assistant_text(self, cmd_id: str | None) -> None:
@@ -583,6 +599,78 @@ class RpcServer:
             )
             return
         await self._call(cmd_id, "set_session_name", lambda: self.controls.set_session_name(name))
+
+    async def _handle_set_host_requests(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
+        kinds = cmd.get("kinds")
+        if not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds):
+            await self._respond(
+                cmd_id,
+                "set_host_requests",
+                success=False,
+                error="`kinds` is required and must be a list of strings",
+            )
+            return
+        try:
+            accepted = self.host.set_kinds(kinds)
+        except ValueError as e:
+            await self._respond(cmd_id, "set_host_requests", success=False, error=str(e))
+            return
+        await self._respond(cmd_id, "set_host_requests", success=True, data={"kinds": accepted})
+
+    async def _handle_host_response(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
+        request_id = cmd.get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            await self._respond(
+                cmd_id,
+                "host_response",
+                success=False,
+                error="`request_id` is required and must be a non-empty string",
+            )
+            return
+        has_payload = "payload" in cmd
+        error = cmd.get("error")
+        if has_payload == ("error" in cmd):
+            await self._respond(
+                cmd_id,
+                "host_response",
+                success=False,
+                error="exactly one of `payload` or `error` is required",
+            )
+            return
+        if not has_payload and (not isinstance(error, str) or not error):
+            await self._respond(
+                cmd_id, "host_response", success=False, error="`error` must be a non-empty string"
+            )
+            return
+        try:
+            self.host.resolve(request_id, payload=cmd.get("payload"), error=error)
+        except KeyError:
+            await self._respond(
+                cmd_id,
+                "host_response",
+                success=False,
+                error=f"no pending request {request_id!r}",
+            )
+            return
+        await self._respond(cmd_id, "host_response", success=True, data={"request_id": request_id})
+
+    async def _emit_host_request(
+        self, request_id: str, kind: str, payload: dict[str, Any], tool_call_id: str | None
+    ) -> None:
+        await self._emit(
+            {
+                "type": "host_request",
+                "request_id": request_id,
+                "kind": kind,
+                "payload": payload,
+                "tool_call_id": tool_call_id,
+            }
+        )
+
+    async def _emit_host_cancelled(self, request_id: str, reason: CancelReason) -> None:
+        await self._emit(
+            {"type": "host_request_cancelled", "request_id": request_id, "reason": reason}
+        )
 
     async def _handle_abort(self, cmd_id: str | None) -> None:
         try:
