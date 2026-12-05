@@ -96,7 +96,8 @@ sbx run --name midge-myproj                  # re-attach later
 
 - The project is mounted, so the agent's edits appear on the host immediately.
 - Arguments after `--` go to `midge`: `sbx run --name midge-myproj -- --continue`.
-- The image installs midge from GitHub at the tag or commit in `args.ref.default` (a release tag by default). `sbx` rebuilds the image only when the kit directory changes, and `sbx run --kit-arg` cannot set `ref` because it is resolved at build time.
+- The image installs midge from GitHub at the full commit id in `args.ref.default` (a release's commit, with the tag in a comment), and the build fails if the checkout is any other commit. `sbx` rebuilds the image only when the kit directory changes, and `sbx run --kit-arg` cannot set `ref` because it is resolved at build time.
+- Miniforge is pinned to a release and its installer is checked against that release's published SHA-256 for each architecture before it runs (`MINIFORGE_*` in [`midge.dockerfile`](../sandbox/midge/midge.dockerfile)).
 - midge starts in the project, so its `.midge/config.toml` applies (see [config](config.md)).
 - The kit's `sandbox-env` skill, which tells the agent how to use the sandbox's package managers and network, loads from `[skills] system_dir`. Your host's shared skills store is mounted at `~/.agents/skills`.
 - `sbx ls` lists sandboxes, `sbx stop NAME` stops one and `sbx rm NAME` deletes it.
@@ -137,7 +138,7 @@ git checkout -b my-branch sandbox-midge-safe/my-branch
 git push -u origin my-branch
 ```
 
-The remote is reachable only while the sandbox is running and is removed by `sbx rm`, so push anything worth keeping first.
+The remote is reachable only while the sandbox is running and is removed by `sbx rm`, so push anything worth keeping first. The kit's `sandbox-env` skill tells the agent which mode it is in, and that under `--clone` only committed work reaches you.
 
 ## One-shot CLI
 

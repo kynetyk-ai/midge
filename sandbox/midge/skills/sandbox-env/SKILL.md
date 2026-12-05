@@ -1,17 +1,31 @@
 ---
 name: sandbox-env
 description: >-
-  Describes the Docker Sandbox midge is running in: available package managers
-  (uv, Poetry, conda, npm, apt), network rules, and how to persist environment
-  variables. Use before installing dependencies, creating environments, running
-  tests, or when a network request is refused.
+  Describes the Docker Sandbox midge is running in: whether your edits reach
+  the user directly or only through commits, available package managers (uv,
+  Poetry, conda, npm, apt), network rules, and how to persist environment
+  variables. Use before finishing a task, installing dependencies, creating
+  environments, running tests, or when a network request is refused.
 ---
 
 # Sandbox environment
 
-You run as user `agent` inside a Docker Sandbox microVM. The project directory
-is mounted from the host; changes there are visible to the user immediately.
-Everything outside it is private to this sandbox.
+You run as user `agent` inside a Docker Sandbox microVM. Everything outside the
+project directory is private to this sandbox.
+
+## How your work reaches the user
+
+The project directory is in one of two modes. Check which with
+`test -d /run/sandbox/source && echo clone || echo mounted`.
+
+- **mounted**: the directory is the user's own working tree, mounted from the
+  host. Your edits are visible to the user immediately.
+- **clone**: the directory is a private git clone of the user's repository,
+  whose `origin` is a read-only copy at `/run/sandbox/source`. The user sees
+  only what you commit, on a branch they fetch from the host. Uncommitted
+  changes are invisible to them and are lost when the sandbox is removed. You
+  cannot push to `origin`. Before reporting a task as done, commit your work
+  on a branch and tell the user the branch name.
 
 ## Package managers
 

@@ -34,15 +34,20 @@ RUN uv tool install "poetry==${POETRY_VERSION}"
 
 # Conda via Miniforge (conda-forge channel by default). Only condabin is put
 # on PATH, so `python` still resolves to the system interpreter unless an
-# environment is activated.
-ARG MINIFORGE_VERSION=latest
+# environment is activated. The installer is run with bash, so it is pinned and
+# checked against the SHA-256 published with the release; changing the version
+# means changing both checksums.
+ARG MINIFORGE_VERSION=26.9.4-2
+ARG MINIFORGE_SHA256_X86_64=bbaf16b3897da24c4be50315934ba74848f617b4495982841d6a0a60e0edbbdf
+ARG MINIFORGE_SHA256_AARCH64=1adf18b530e4ffb00886ce6d5bd2eb1fa6311d2f14709b13bd154d8cd98d94c8
 RUN arch="$(uname -m)" \
- && if [ "$MINIFORGE_VERSION" = latest ]; then \
-      url="https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-${arch}.sh"; \
-    else \
-      url="https://github.com/conda-forge/miniforge/releases/download/${MINIFORGE_VERSION}/Miniforge3-${MINIFORGE_VERSION}-Linux-${arch}.sh"; \
-    fi \
- && curl -fsSL "$url" -o /tmp/miniforge.sh \
+ && case "$arch" in \
+      x86_64) sha="$MINIFORGE_SHA256_X86_64" ;; \
+      aarch64) sha="$MINIFORGE_SHA256_AARCH64" ;; \
+      *) echo "no Miniforge checksum for $arch" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://github.com/conda-forge/miniforge/releases/download/${MINIFORGE_VERSION}/Miniforge3-${MINIFORGE_VERSION}-Linux-${arch}.sh" -o /tmp/miniforge.sh \
+ && echo "${sha}  /tmp/miniforge.sh" | sha256sum -c - \
  && bash /tmp/miniforge.sh -b -p /opt/conda \
  && rm /tmp/miniforge.sh \
  && /opt/conda/bin/conda clean -afy \
@@ -52,10 +57,12 @@ ENV PATH="/opt/conda/condabin:${PATH}"
 # midge itself, from the lock file, in its own Python 3.13 virtualenv so the
 # agent's `pip install` or `uv pip install` in a project cannot break it.
 ARG MIDGE_REPO=https://github.com/kynetyk-ai/midge.git
-# Set by `args.ref` in midge.yaml.
+# Set by `args.ref` in midge.yaml: a full commit id. The `test` fails the build
+# if the checkout is anything else.
 ARG MIDGE_REF
 RUN git clone "$MIDGE_REPO" /opt/midge \
- && git -C /opt/midge checkout "$MIDGE_REF" \
+ && git -C /opt/midge checkout --detach "$MIDGE_REF" \
+ && test "$(git -C /opt/midge rev-parse HEAD)" = "$MIDGE_REF" \
  && uv venv --python 3.13 /opt/midge/.venv \
  && cd /opt/midge \
  && POETRY_VIRTUALENVS_IN_PROJECT=true POETRY_NO_INTERACTION=1 \
