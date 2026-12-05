@@ -33,6 +33,7 @@ from xml.sax.saxutils import escape
 
 import yaml
 
+from midge.config import DEFAULT_SYSTEM_SKILL_DIR
 from midge.messages import UserMessage
 
 if TYPE_CHECKING:
@@ -87,9 +88,13 @@ def load_skills(sources: Iterable[Path | str]) -> list[Skill]:
     """
     skills: dict[str, Skill] = {}
     seen: set[Path] = set()
+    # Most installs have none of the default directories, so their absence is
+    # not worth a warning; a path the user named is.
+    defaults = set(default_skill_dirs(DEFAULT_SYSTEM_SKILL_DIR))
 
     for raw in sources:
-        for file in _sources_for(Path(raw).expanduser()):
+        path = Path(raw).expanduser()
+        for file in _sources_for(path, named=path not in defaults):
             real = file.resolve()
             if real in seen:
                 continue
@@ -194,7 +199,7 @@ def skill_message(
     return UserMessage(content=block)
 
 
-def _sources_for(path: Path) -> list[Path]:
+def _sources_for(path: Path, *, named: bool) -> list[Path]:
     if path.is_file():
         if path.suffix != ".md":
             _logger.warning("skill_source_not_markdown path=%s", path)
@@ -202,7 +207,8 @@ def _sources_for(path: Path) -> list[Path]:
         return [path]
     if path.is_dir():
         return _walk(path, 0)
-    _logger.warning("skill_source_not_found path=%s", path)
+    level = logging.WARNING if named else logging.DEBUG
+    _logger.log(level, "skill_source_not_found path=%s", path)
     return []
 
 

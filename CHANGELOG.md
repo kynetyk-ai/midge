@@ -16,12 +16,20 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 - `MidgeClient(max_frame_bytes=...)` and `MidgeClient.stderr_tail()`.
 - `reasoning_effort` in a `[models.*]` entry, sent with every request for that model (#192).
 - Host requests: an extension tool can ask the RPC host and await the answer with `midge.host.request` (`docs/host.md`). The host turns the channel on per kind with `set_host_requests`, answers `host_request` frames with `host_response`, and sees `host_request_cancelled` on timeout or abort; `get_state` reports the declared kinds. `MidgeClient.set_host_requests()` and `MidgeClient.respond()` (#195).
+- `usage` (`{input, output, cached}`) on the `assistant_message_end` RPC frame when the provider reported token counts (#191).
+- A guard against a model repeating one tool call: after `[agent] repeat_limit` (default 5) consecutive calls with the same tool, arguments and result, the result is replaced by a message saying the model is repeating itself, and `tool_call_repeated` is logged (#194).
 
 ### Changed
 
 - `MidgeClient` treats the server's output as untrusted: it drops frames over 64 MiB instead of buffering without bound, and captures the server's stderr (control characters escaped) instead of passing it to the host's terminal. A server that exits before `ready` now has its last stderr line in the `ProtocolError`.
 - Sandbox kit: the `sandbox-env` skill tells the agent whether the project is mounted or a `--clone` copy, and that under `--clone` only committed work reaches the user (#189).
 - Sandbox kit: Miniforge is pinned to 26.9.4-2 and its installer is checked against the published SHA-256; midge is pinned by full commit id (`args.ref` accepts only a 40-character commit) and the build fails if the checkout differs (#187).
+- A default skill directory that does not exist is logged at DEBUG instead of WARNING; a missing `--skill-dir` or configured `system_dir` still warns (#190).
+
+### Fixed
+
+- A profile selected at startup (`--profile`, a resumed session's profile, or `[profiles] default`) no longer limits later `use_profile` switches to its own tools; a switch projects from every discovered tool (#176).
+- RPC: a client that stops reading no longer stops the server from reading commands. Responses, `queue_update`, `agent_settled`, `error` from an abort and host-request frames skip the outbox bound, so `abort` is handled while the outbox is full. A prompt sent as a run settles into a stalled client now starts a run instead of being queued as a follow-up nothing takes (#183).
 
 ## [0.1.0] - 2026-10-03
 

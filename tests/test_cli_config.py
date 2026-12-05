@@ -16,6 +16,7 @@ import pytest
 from midge import cli, tui
 from midge.agent import Agent
 from midge.cli import BASE_SYSTEM_PROMPT, _parse_args, main, resume_identity
+from midge.commands import Controls
 from midge.config import DEFAULT_KEEP_RECENT, Config, ProviderConfig
 from midge.persistence import Session
 from midge.providers import ModelRegistry
@@ -235,6 +236,35 @@ def test_the_flag_beats_a_recorded_profile(
     )
 
     assert sorted(t.name for t in agent.tools) == ["read", "write"]
+
+
+def test_a_switch_after_a_startup_profile_sees_every_discovered_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#176: the startup profile's projection was recorded as the discovered
+    set, so a later switch could only grant tools the first profile listed."""
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    (ext / "steps.py").write_text(
+        "from midge.profiles import Profile\n"
+        "from midge.tools import tool\n"
+        "@tool\n"
+        "async def finish_step(outcome: str) -> str:\n"
+        "    \"\"\"Report that the step is finished.\"\"\"\n"
+        "    return 'Recorded.'\n"
+        "A = Profile(name='step-a', description='A', prompt='Step A.',\n"
+        "            tools=('bash', 'write', 'finish_step'))\n"
+        "B = Profile(name='step-b', description='B', prompt='Step B.',\n"
+        "            tools=('read', 'finish_step'))\n"
+    )
+    captured: list[Controls] = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tui, "run_tui", lambda controls, **kw: captured.append(controls))
+    main(["--extension-dir", str(ext), "--profile", "step-a", "--no-session"])
+    controls = captured[0]
+
+    assert sorted(t.name for t in controls.agent.tools) == ["bash", "finish_step", "write"]
+    assert controls.use_profile("step-b")["tools"] == ["finish_step", "read"]
 
 
 # --- the startup profile refusal ---

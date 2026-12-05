@@ -239,6 +239,7 @@ class Controls:
         runner: Runner | None = None,
         builtin_tools: bool | tuple[str, ...] = True,
         on_subagent_event: Any = None,
+        discovered_tools: ToolRegistry | None = None,
     ) -> None:
         self.agent = agent
         # `client` and `model` come off the agent; `session` is what the
@@ -263,8 +264,9 @@ class Controls:
         # Everything discovered, kept apart from `agent.tools` because a profile
         # *projects* a subset onto the latter. Switching from a two-tool profile
         # to a five-tool one has to project from the whole set; projecting from
-        # the already-narrowed one would make each switch a ratchet.
-        self.discovered_tools = agent.tools
+        # the already-narrowed one would make each switch a ratchet, which is
+        # why an agent started under a profile must be given the full set here.
+        self.discovered_tools = discovered_tools if discovered_tools is not None else agent.tools
         self.profile: str | None = session.profile if session is not None else None
         self.resume_fallback: Literal["fork", "continue"] = resume_fallback
         # Held rather than taken once, because a reload, a `new_session` and a
@@ -461,6 +463,7 @@ class Controls:
             session=self.session,
             subagents=self.subagents,
             on_event=self.on_subagent_event,
+            repeat_limit=self.agent.repeat_limit,
         )
 
     async def compact(self) -> dict[str, Any]:

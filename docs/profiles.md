@@ -63,7 +63,7 @@ poetry run midge --extension-dir examples/profile_extension \
 
 `use_profile` switches profiles while the agent is idle and is refused during a turn. It is available over [RPC](rpc.md) (with `get_profiles` to list what is available) and in the TUI drawer's profile list, which always uses the `continue` transcript mode described below. Either every dimension changes or none does: anything that can fail, such as an unknown name or a transcript that will not open, fails before anything is applied. The switch is recorded in the session, so every message can be traced to the profile that produced it.
 
-There is no revert command; to go back, switch to the other profile by name. Conversation history is kept across a switch. Send `clear_context` afterwards for a clean slate.
+A switch selects its tools from every discovered tool, whichever profile midge started under. There is no revert command; to go back, switch to the other profile by name. Conversation history is kept across a switch. Send `clear_context` afterwards for a clean slate.
 
 ### Transcripts
 

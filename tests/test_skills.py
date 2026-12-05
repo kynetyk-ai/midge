@@ -9,6 +9,7 @@ import pytest
 from midge import cli, tui
 from midge.agent import Agent
 from midge.client import Client
+from midge.config import DEFAULT_SYSTEM_SKILL_DIR
 from midge.messages import UserMessage
 from midge.skills import (
     Skill,
@@ -97,6 +98,38 @@ def test_missing_source_warns_and_continues(
 
     assert [s.name for s in skills] == ["deploy"]
     assert any("skill_source_not_found" in r.getMessage() for r in caplog.records)
+
+
+def test_missing_default_dirs_log_at_debug(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    named = tmp_path / "named"
+    with caplog.at_level(logging.DEBUG, logger="midge.skills"):
+        load_skills([named, *default_skill_dirs(tmp_path / "system")])
+
+    levels = {
+        r.getMessage().split("path=")[1]: r.levelno
+        for r in caplog.records
+        if "skill_source_not_found" in r.getMessage()
+    }
+    assert levels.pop(str(named)) == logging.WARNING
+    assert levels.pop(str(tmp_path / "system")) == logging.WARNING
+    assert set(levels.values()) == {logging.DEBUG}
+    assert len(levels) == 4
+
+
+def test_missing_default_system_dir_logs_at_debug(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    if DEFAULT_SYSTEM_SKILL_DIR.exists():
+        pytest.skip("the kit's system skill directory exists on this machine")
+    with caplog.at_level(logging.DEBUG, logger="midge.skills"):
+        load_skills([DEFAULT_SYSTEM_SKILL_DIR])
+
+    (record,) = [r for r in caplog.records if "skill_source_not_found" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
 
 
 def test_explicit_markdown_file_source(tmp_path: Path) -> None:

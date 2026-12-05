@@ -688,6 +688,14 @@ def test_an_unreadable_prompt_file_degrades_to_the_default(tmp_path: Path) -> No
     assert events == ["config_agent_prompt_file_unreadable"]
 
 
+def test_repeat_limit(tmp_path: Path) -> None:
+    assert _load(tmp_path).agent.repeat_limit == 5
+    assert _load(tmp_path, project="[agent]\nrepeat_limit = 0\n").agent.repeat_limit == 0
+    config, events = _diagnose(tmp_path, '[agent]\nrepeat_limit = "often"\n')
+    assert config.agent.repeat_limit == 5
+    assert events == ["config_value_invalid"]
+
+
 @pytest.mark.parametrize(
     ("body", "want"),
     [
