@@ -466,6 +466,15 @@
     "keys": [
       "model",
       "stop_reason",
+      "type",
+      "usage"
+    ],
+    "type": "assistant_message_end"
+  },
+  {
+    "keys": [
+      "model",
+      "stop_reason",
       "type"
     ],
     "type": "assistant_message_end"

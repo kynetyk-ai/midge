@@ -27,7 +27,7 @@ from midge.messages import AssistantMessage, Message, TextContent, UserMessage
 from midge.persistence import Session
 from midge.rpc import RpcServer
 from midge.tools import ToolRegistry, tool
-from tests.fakes import finish, install, install_gated, say, whole_call
+from tests.fakes import finish, install, install_gated, say, tokens, whole_call
 
 ROOT = Path(__file__).resolve().parent.parent
 GOLDEN = Path(__file__).parent / "golden" / "rpc_frames.json"
@@ -71,7 +71,12 @@ async def _session_frames(tmp_path: Path) -> list[dict[str, Any]]:
     install(
         client,
         [
-            [say("looking"), *whole_call("echo", '{"text": "hi"}'), finish("tool_use")],
+            [
+                say("looking"),
+                *whole_call("echo", '{"text": "hi"}'),
+                tokens(input=10, output=5, cached=2),
+                finish("tool_use"),
+            ],
             [say("done"), finish()],
             [say("## Goal\nsummary"), finish()],  # the compaction after that turn
             [say("## Goal\nagain"), finish()],  # the `compact` command

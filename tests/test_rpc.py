@@ -343,6 +343,22 @@ def test_event_to_wire_tool_call_end() -> None:
     }
 
 
+def test_event_to_wire_message_end_carries_usage_only_when_reported() -> None:
+    from midge.client import Done
+    from midge.messages import AssistantMessage, Usage
+
+    bare = event_to_wire(Done(message=AssistantMessage(model="m", stop_reason="stop")))
+    assert bare is not None
+    assert "usage" not in bare
+
+    counted = AssistantMessage(
+        model="m", stop_reason="stop", usage=Usage(input=10, output=5, cached=2)
+    )
+    wire = event_to_wire(Done(message=counted))
+    assert wire is not None
+    assert wire["usage"] == {"input": 10, "output": 5, "cached": 2}
+
+
 def test_event_to_wire_unicode_preserved() -> None:
     """ensure_ascii=False so unicode survives without \\u escapes."""
     from midge.client import TextDelta
