@@ -38,7 +38,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-from midge.config import Diagnostic, ProviderConfig
+from midge.config import Diagnostic, ModelOptions, ProviderConfig
 from midge.providers.base import Capabilities, Provider, get, names
 
 
@@ -58,10 +58,12 @@ class ModelRegistry:
         *,
         models: Mapping[str, str],
         providers: Mapping[str, ProviderConfig],
+        options: Mapping[str, ModelOptions] | None = None,
     ) -> None:
         self._instances: dict[str, Provider] = {}
         self._providers: dict[str, ProviderConfig] = {}
         self._models: dict[str, str] = {}
+        self._options: dict[str, ModelOptions] = {}
         self.diagnostics: list[Diagnostic] = []
 
         for name, config in providers.items():
@@ -88,6 +90,8 @@ class ModelRegistry:
                 )
                 continue
             self._models[model] = provider
+            if options and model in options:
+                self._options[model] = options[model]
 
         if self._providers and not self._models:
             # Services defined and nothing routed to them. Harmless — the
@@ -120,6 +124,10 @@ class ModelRegistry:
         if instance is None:
             instance = self._instances[name] = self._build(name)
         return instance
+
+    def options_for(self, model: str) -> ModelOptions:
+        """The request settings for `model`; defaults when it has none."""
+        return self._options.get(model, ModelOptions())
 
     def _build(self, name: str) -> Provider:
         config = self._providers[name]

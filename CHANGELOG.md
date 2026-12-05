@@ -14,6 +14,7 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 
 - RPC into a Docker Sandbox over `sbx exec -i`, documented in `docs/running.md` and checked by `e2e/scenarios/sandbox_rpc.py`.
 - `MidgeClient(max_frame_bytes=...)` and `MidgeClient.stderr_tail()`.
+- `reasoning_effort` in a `[models.*]` entry, sent with every request for that model (#192).
 
 ### Changed
 

@@ -32,7 +32,7 @@ from midge.client import (
     ToolCallEnd,
     ToolCallStart,
 )
-from midge.config import ProviderConfig
+from midge.config import ModelOptions, ProviderConfig
 from midge.messages import Message, TextContent, ToolCall, UserMessage
 from midge.providers import Delta, ModelRegistry
 from midge.providers.openai_compat import CoolOff, OpenAIProvider
@@ -798,3 +798,40 @@ async def test_a_rejected_key_reaches_the_consumer_as_a_sentence() -> None:
     assert isinstance(last, Error)
     assert last.message.error_message is not None
     assert "rejected the API key" in last.message.error_message
+
+
+# --- per-model request options --------------------------------------------
+
+
+def _routed(
+    monkeypatch: pytest.MonkeyPatch, options: dict[str, ModelOptions]
+) -> tuple[Client, FakeProvider]:
+    """A client whose registry routes "m" to a fake, with `options` configured."""
+    registry = ModelRegistry(models={"m": "a"}, providers={"a": ProviderConfig()}, options=options)
+    provider = FakeProvider([[say("ok"), finish()]])
+    monkeypatch.setattr(registry, "provider_for", lambda model: provider)
+    return Client(provider=FakeProvider([]), registry=registry), provider
+
+
+async def test_a_models_reasoning_effort_is_sent_with_its_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, provider = _routed(monkeypatch, {"m": ModelOptions(reasoning_effort="low")})
+    await _collect(client.stream(messages=USER, model="m"))
+    assert provider.bodies[0]["reasoning_effort"] == "low"
+
+
+async def test_no_reasoning_effort_is_sent_when_none_is_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, provider = _routed(monkeypatch, {})
+    await _collect(client.stream(messages=USER, model="m"))
+    assert "reasoning_effort" not in provider.bodies[0]
+
+
+async def test_an_explicit_reasoning_effort_beats_the_configured_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, provider = _routed(monkeypatch, {"m": ModelOptions(reasoning_effort="low")})
+    await _collect(client.stream(messages=USER, model="m", reasoning_effort="high"))
+    assert provider.bodies[0]["reasoning_effort"] == "high"

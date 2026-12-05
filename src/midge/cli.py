@@ -281,7 +281,9 @@ def main(argv: list[str] | None = None) -> None:
     # than refusing to start. The registry validates its own wiring — a model
     # naming a provider that was never defined, or a provider naming an adapter
     # that does not exist — and reports it the way config parsing does.
-    model_registry = ModelRegistry(models=config.models, providers=config.providers)
+    model_registry = ModelRegistry(
+        models=config.models, providers=config.providers, options=config.model_options
+    )
     emit_config_diagnostics(model_registry.diagnostics)
 
     if args.no_session and args.session is not None:

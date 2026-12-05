@@ -145,6 +145,18 @@ def test_the_system_prompt_leads_the_message_list() -> None:
     assert "stream_options" not in body
 
 
+def test_reasoning_effort_is_a_top_level_field() -> None:
+    body = encode_body(
+        messages=[],
+        model="m",
+        tools=None,
+        system=None,
+        stream_usage=False,
+        reasoning_effort="low",
+    )
+    assert body["reasoning_effort"] == "low"
+
+
 def test_tools_are_wrapped_as_functions() -> None:
     body = encode_body(
         messages=[],

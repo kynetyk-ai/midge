@@ -76,6 +76,14 @@ provider = "local"
 
 A provider entry accepts `kind` (the adapter, default `openai`), `base_url`, `api_key_env` and `include_usage`. The adapters themselves are described in [providers](providers.md).
 
+A model entry accepts `provider` and, optionally, `reasoning_effort`, which is sent with every request for that model: as `reasoning_effort` on chat completions and as `reasoning.effort` on the Responses API. midge passes the value through unchecked, so the accepted values are the vendor's (OpenAI's include `none`, `minimal`, `low`, `medium`, `high`). Without it, the server's default applies, which for some local thinking models is their highest level.
+
+```toml
+[models."inkling-2-mini:26b-a5b"]
+provider = "local"
+reasoning_effort = "low"
+```
+
 An empty registry is permissive: any model id is accepted and goes to the single provider. Once at least one `[models]` entry exists, only listed models are usable. Startup exits if the configured model is not listed, and `set_model` refuses an unlisted one. A profile or sub-agent naming an unlisted model is dropped at startup (see [profiles](profiles.md) and [subagents](subagents.md)).
 
 midge ships no list of models and does not check that a model id exists; ids pass to the provider unchanged, so a typo fails with the vendor's own error. Only the wiring is validated (mostly in [`src/midge/providers/registry.py`](../src/midge/providers/registry.py)), and each of these entries is dropped with a warning at startup:
