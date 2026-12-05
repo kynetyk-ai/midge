@@ -47,11 +47,14 @@ def event_to_wire(ev: Any) -> dict[str, Any] | None:
             "arguments": ev.tool_call.arguments,
         }
     if isinstance(ev, Done):
-        return {
+        end: dict[str, Any] = {
             "type": "assistant_message_end",
             "stop_reason": ev.message.stop_reason,
             "model": ev.message.model,
         }
+        if ev.message.usage is not None:
+            end["usage"] = ev.message.usage.model_dump()
+        return end
     if isinstance(ev, Error):
         return {
             "type": "error",

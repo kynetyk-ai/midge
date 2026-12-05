@@ -207,7 +207,7 @@ In roughly the order they occur:
 | `tool_call_start` | `id`, `name` | The model began a tool call |
 | `tool_call_delta` | `id`, `delta` | Its arguments, streamed as JSON text |
 | `tool_call_end` | `id`, `name`, `arguments` (object) | The call is complete |
-| `assistant_message_end` | `stop_reason`, `model` | One model response finished (`stop`, `tool_use`, `length`, …) |
+| `assistant_message_end` | `stop_reason`, `model`; `usage` (`{input, output, cached}`) when the provider reported token counts | One model response finished (`stop`, `tool_use`, `length`, …) |
 | `tool_execution_start` | `id`, `name` | A tool began running |
 | `tool_result` | `tool_call_id`, `content` (text), `is_error` | It finished. A denied or blocked call is an `is_error` result |
 | `error` | `message`, `stop_reason` (`error` or `aborted`) | The turn failed or was aborted |
