@@ -44,7 +44,7 @@ Skills are loaded from an ordered list of sources:
 3. `~/.midge/skills` and `~/.agents/skills`;
 4. `[skills] system_dir` from the config file (see [`examples/config.toml`](../examples/config.toml)).
 
-Items 2 to 4 come from `default_skill_dirs()`. A source that does not exist is logged and skipped. When two skills share a name, the one from the earlier source wins and the other is dropped with a `skill_name_shadowed` warning. The order of this list decides precedence, never the order files happen to be found in.
+Items 2 to 4 come from `default_skill_dirs()`. A source that does not exist is skipped and logged as `skill_source_not_found`: at WARNING for a path you named (a `--skill-dir`, or a `system_dir` other than the default), at DEBUG for a default directory, since most installs have none of them. When two skills share a name, the one from the earlier source wins and the other is dropped with a `skill_name_shadowed` warning. The order of this list decides precedence, never the order files happen to be found in.
 
 Within a directory, the walk recurses into subdirectories and stops at any directory that contains `SKILL.md`, so a skill's own `references/` tree is never read as nested skills. It skips dot-directories, `node_modules` and `__pycache__`, and gives up below a fixed depth so that `--skill-dir ~` does not crawl a home directory. A source may also name a single `.md` file. The same file reached twice through different sources or symlinks is loaded once.
 
