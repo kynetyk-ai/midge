@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
@@ -46,6 +47,10 @@ INTERRUPTED_MESSAGE = "Interrupted by user before the tool finished."
 TRUNCATED_MESSAGE = (
     "Not executed: the assistant message hit the token limit, so this tool "
     "call may be incomplete. Re-issue it if you still need it."
+)
+REPEATED_MESSAGE = (
+    "You have called {name} with these arguments {count} times in a row and got the "
+    "same result each time. Repeating the call will not change it; try something else."
 )
 MAX_TOOL_RESULT_CHARS = 50_000
 
@@ -171,6 +176,7 @@ class Agent:
         hooks: Hooks | None = None,
         steering: SteeringQueue | None = None,
         reasoning_effort: str | None = None,
+        repeat_limit: int = 0,
     ) -> None:
         self.client = client
         self.model = model
@@ -183,6 +189,8 @@ class Agent:
         # Owned by the entrypoint and shared, the way `hooks` and `session` are:
         # the loop only ever drains it, and whoever fills it is someone else.
         self.steering = steering
+        # 0 turns the guard off; see `_RepeatGuard`.
+        self.repeat_limit = repeat_limit
         self.history: list[Message] = []
         self._running = False
         # Run at the loop edge, where history may change; see `Controls.run_turn`.
@@ -222,6 +230,7 @@ class Agent:
 
         self.history.append(user_msg)
         new_messages: list[Message] = [user_msg]
+        repeats = _RepeatGuard(self.repeat_limit)
 
         # Pre-flight: anything queued while the agent was idle rides along with
         # the prompt that woke it.
@@ -374,6 +383,7 @@ class Agent:
                                     else result.is_error,
                                 }
                             )
+                    result = repeats.check(tc, result)
                     self.history.append(result)
                     new_messages.append(result)
                     answered.add(tc.id)
@@ -530,6 +540,35 @@ class Agent:
                 exc_info=e,
             )
             return _tool_error(tc, f"Tool error: {type(e).__name__}: {e}")
+
+
+class _RepeatGuard:
+    """Replaces a tool result once the same call has returned the same result `limit` times running.
+
+    A small model can loop on one call indefinitely, and each cheap turn trips
+    no other limit, so in RPC mode nothing ends the run (#194). The tool still
+    runs, since its result is what decides whether the call is a repeat.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self._last: tuple[str, str, str] | None = None
+        self._count = 0
+
+    def check(self, tc: ToolCall, result: ToolResultMessage) -> ToolResultMessage:
+        if self.limit <= 0:
+            return result
+        key = (
+            tc.name,
+            json.dumps(tc.arguments, sort_keys=True, default=str),
+            result.model_dump_json(include={"content", "is_error"}),
+        )
+        self._count = self._count + 1 if key == self._last else 1
+        self._last = key
+        if self._count < self.limit:
+            return result
+        _logger.warning("tool_call_repeated tool=%s count=%d", tc.name, self._count)
+        return _tool_error(tc, REPEATED_MESSAGE.format(name=tc.name, count=self._count))
 
 
 def _truncate(text: str) -> str:

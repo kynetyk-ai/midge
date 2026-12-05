@@ -37,6 +37,7 @@ Every tool call ends up with a result in history, because providers reject a req
 - **Errors.** An unknown tool, invalid arguments, arguments the provider stream could not parse, or an exception raised by the tool become a result with `is_error=True`. The model sees it on the next request.
 - **Truncated replies.** When `stop_reason` is `length`, the tool calls may be incomplete, so none run. Each gets an error result asking the model to re-issue it, and the turn ends.
 - **Result size.** A result longer than `MAX_TOOL_RESULT_CHARS` is cut and marked, because extension tools do not bound their own output and every result is resent on later requests.
+- **Repeated calls.** Within one run, once the same tool has been called with the same arguments and returned the same result `repeat_limit` times in a row, that result is replaced by an error result telling the model it is repeating itself, and `tool_call_repeated tool=... count=...` is logged at WARNING. The tool still runs, because its result decides whether the call is a repeat; each further repeat is replaced the same way. `Agent(repeat_limit=0)`, the constructor default, turns the guard off. The entrypoints pass `[agent] repeat_limit` ([config](config.md)), and sub-agents inherit the parent's value.
 - **Interruption.** If the turn is cancelled while tools run, calls that already finished keep their real results and the rest get an "interrupted" error result before the cancellation propagates.
 
 ## History repair

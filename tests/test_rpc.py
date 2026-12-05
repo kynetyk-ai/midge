@@ -343,6 +343,22 @@ def test_event_to_wire_tool_call_end() -> None:
     }
 
 
+def test_event_to_wire_message_end_carries_usage_only_when_reported() -> None:
+    from midge.client import Done
+    from midge.messages import AssistantMessage, Usage
+
+    bare = event_to_wire(Done(message=AssistantMessage(model="m", stop_reason="stop")))
+    assert bare is not None
+    assert "usage" not in bare
+
+    counted = AssistantMessage(
+        model="m", stop_reason="stop", usage=Usage(input=10, output=5, cached=2)
+    )
+    wire = event_to_wire(Done(message=counted))
+    assert wire is not None
+    assert wire["usage"] == {"input": 10, "output": 5, "cached": 2}
+
+
 def test_event_to_wire_unicode_preserved() -> None:
     """ensure_ascii=False so unicode survives without \\u escapes."""
     from midge.client import TextDelta
@@ -2910,3 +2926,74 @@ async def test_an_operation_that_fails_is_answered_and_the_loop_keeps_serving() 
 
     assert failed["success"] is False and "summarization" in failed["error"]
     assert state["success"] is True
+
+
+class _StalledOutbox(_Outbox):
+    """A client that has stopped reading until `resume` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.resume = asyncio.Event()
+
+    async def write(self, data: bytes) -> None:
+        await self.resume.wait()
+        await super().write(data)
+
+
+def _start_stalled(
+    agent: Agent,
+) -> tuple[RpcServer, _Inbox, _StalledOutbox, asyncio.Task[None]]:
+    server = RpcServer(agent)
+    inbox = _Inbox()
+    outbox = _StalledOutbox()
+    task = asyncio.create_task(server.serve(read_line=inbox.read_line, write=outbox.write))
+    return server, inbox, outbox, task
+
+
+async def test_abort_is_handled_while_the_outbox_is_full(monkeypatch) -> None:
+    monkeypatch.setattr(rpc_server, "OUTBOX_FRAMES", 2)
+    client = Client()
+    held = asyncio.Event()
+    install_gated(client, [say("a"), say("b"), say("c"), say("d")], held)
+    server, inbox, outbox, task = _start_stalled(Agent(client=client, model="m"))
+
+    await inbox.feed_text('{"id": "p", "type": "prompt", "message": "go"}\n')
+    await _wait_for(lambda: server._event_slots.locked() and server.busy())
+    await inbox.feed_text('{"id": "s", "type": "get_state"}\n')
+    await inbox.feed_text('{"id": "ab", "type": "abort"}\n')
+    await _wait_for(lambda: not server.busy())
+
+    outbox.resume.set()
+    await _wait_for(lambda: any(f.get("type") == "agent_settled" for f in outbox.lines))
+    inbox.close()
+    held.set()
+    await task
+
+    by_id = {f.get("id"): f for f in outbox.lines if f.get("type") == "response"}
+    assert by_id["s"]["success"] is True
+    assert by_id["ab"]["success"] is True
+    assert any(f.get("stop_reason") == "aborted" for f in outbox.lines if f["type"] == "error")
+    assert outbox.lines[-1]["type"] == "agent_settled"
+
+
+async def test_a_prompt_after_a_run_settles_into_a_stalled_client_starts(monkeypatch) -> None:
+    # Exactly the run's streamed events: text, message end, agent end.
+    monkeypatch.setattr(rpc_server, "OUTBOX_FRAMES", 3)
+    client = Client()
+    install(client, [[say("one"), finish()], [say("two"), finish()]])
+    server, inbox, outbox, task = _start_stalled(Agent(client=client, model="m"))
+
+    await inbox.feed_text('{"id": "p1", "type": "prompt", "message": "first"}\n')
+    await _wait_for(lambda: server._current_run is not None and not server.busy())
+    await inbox.feed_text('{"id": "p2", "type": "prompt", "message": "second"}\n')
+
+    outbox.resume.set()
+    await _wait_for(lambda: sum(f.get("type") == "agent_settled" for f in outbox.lines) == 2)
+    inbox.close()
+    await task
+
+    p2 = next(f for f in outbox.lines if f.get("id") == "p2")
+    assert p2["data"] == {"accepted": "started"}
+    text = "".join(f["delta"] for f in outbox.lines if f["type"] == "assistant_text_delta")
+    assert text == "onetwo"
+    assert outbox.lines[-1]["type"] == "agent_settled"

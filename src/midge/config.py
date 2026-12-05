@@ -44,6 +44,7 @@ _logger = logging.getLogger(__name__)
 DEFAULT_MODEL = "gpt-6-luna"
 DEFAULT_PAYLOAD_CHARS = 2000
 DEFAULT_KEEP_RECENT = 20_000
+DEFAULT_REPEAT_LIMIT = 5
 DEFAULT_SYSTEM_SKILL_DIR = Path("/usr/share/midge-kit/skills")
 
 _TRUE = ("1", "true", "yes", "on")
@@ -143,6 +144,9 @@ class AgentConfig:
     """
 
     system_prompt: str | None = None
+    # Consecutive identical tool calls with identical results before the model
+    # is told it is repeating itself. 0 turns the guard off.
+    repeat_limit: int = DEFAULT_REPEAT_LIMIT
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,7 +314,10 @@ class Config:
                     default=DEFAULT_SYSTEM_SKILL_DIR,
                 ),
             ),
-            agent=AgentConfig(system_prompt=_system_prompt(src)),
+            agent=AgentConfig(
+                system_prompt=_system_prompt(src),
+                repeat_limit=src.integer("agent", "repeat_limit", default=DEFAULT_REPEAT_LIMIT),
+            ),
             tools=ToolsConfig(builtin=src.names("tools", "builtin", "MIDGE_BUILTIN_TOOLS")),
             tui=TuiConfig(
                 approve_tools=src.flag(
@@ -667,6 +674,7 @@ __all__ = [
     "DEFAULT_KEEP_RECENT",
     "DEFAULT_MODEL",
     "DEFAULT_PAYLOAD_CHARS",
+    "DEFAULT_REPEAT_LIMIT",
     "DEFAULT_SYSTEM_SKILL_DIR",
     "Config",
     "Diagnostic",

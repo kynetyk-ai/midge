@@ -1062,3 +1062,16 @@ def test_a_sub_agent_is_read_only_only_if_its_allowlist_is() -> None:
     registry.add(shell)
     bind_subagents(registry, client=Client(), model="m")
     assert shell.read_only is False
+
+
+async def test_a_child_inherits_the_repeat_limit() -> None:
+    client = Client()
+    call = [tcall(index=0, id="c", name="read", args='{"path": "x"}'), finish("tool_use")]
+    bodies = install(client, [call, call, _says("gave up")])
+    registry = ToolRegistry([read, _explorer()])
+    bind_subagents(registry, client=client, model="m", repeat_limit=2)
+
+    out = await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
+
+    assert "gave up" in out
+    assert "times in a row" in json.dumps(bodies[-1])
