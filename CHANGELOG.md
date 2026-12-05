@@ -21,6 +21,10 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 
 - `MidgeClient` treats the server's output as untrusted: it drops frames over 64 MiB instead of buffering without bound, and captures the server's stderr (control characters escaped) instead of passing it to the host's terminal. A server that exits before `ready` now has its last stderr line in the `ProtocolError`.
 
+### Fixed
+
+- A profile selected at startup (`--profile`, a resumed session's profile, or `[profiles] default`) no longer limits later `use_profile` switches to its own tools; a switch projects from every discovered tool (#176).
+
 ## [0.1.0] - 2026-10-03
 
 Install: `pipx install "midge[tui] @ git+https://github.com/kynetyk-ai/midge@v0.1.0"`; without `[tui]` only `midge --rpc` is available.
