@@ -72,8 +72,11 @@ MidgeClient(["docker", "run", "-i", "--rm", "-e", "OPENAI_API_KEY", "-v", f"{pro
 - Stdin may be a pipe, a file or `/dev/null`; EOF ends the process after the turn in flight is cancelled and pending frames are flushed. SIGTERM and SIGHUP do the same.
 - At startup the server takes the real stdout for the protocol and points `sys.stdout` at stderr,
   so a `print()` from a tool, hook or extension lands on stderr.
-- Outgoing frames pass through a bounded queue. If the client stops reading and the queue fills,
-  the agent pauses until the client drains it. Frames are never dropped.
+- Outgoing frames pass through one ordered queue. The agent's streamed events (`assistant_text_delta`,
+  `tool_result` and the rest of the turn, including a sub-agent's) are bounded: if the client stops
+  reading and the bound is reached, the agent pauses until the client drains it. Responses,
+  `queue_update`, `user_message`, `agent_settled`, the `error` from an abort and host-request frames
+  do not wait, so commands, `abort` included, are still read and handled. Frames are never dropped.
 
 ## Commands and responses
 

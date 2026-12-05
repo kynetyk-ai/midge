@@ -22,6 +22,10 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 
 - `MidgeClient` treats the server's output as untrusted: it drops frames over 64 MiB instead of buffering without bound, and captures the server's stderr (control characters escaped) instead of passing it to the host's terminal. A server that exits before `ready` now has its last stderr line in the `ProtocolError`.
 
+### Fixed
+
+- RPC: a client that stops reading no longer stops the server from reading commands. Responses, `queue_update`, `agent_settled`, `error` from an abort and host-request frames skip the outbox bound, so `abort` is handled while the outbox is full. A prompt sent as a run settles into a stalled client now starts a run instead of being queued as a follow-up nothing takes (#183).
+
 ## [0.1.0] - 2026-10-03
 
 Install: `pipx install "midge[tui] @ git+https://github.com/kynetyk-ai/midge@v0.1.0"`; without `[tui]` only `midge --rpc` is available.
