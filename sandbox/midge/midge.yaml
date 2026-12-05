@@ -8,12 +8,12 @@ description: >-
 sourceUrl: https://github.com/kynetyk-ai/midge
 
 args:
-  # A tag or commit, never a branch: sbx rebuilds the image only when this
-  # directory changes, so a branch would keep whatever it built first.
+  # A full commit id, never a branch or tag: sbx rebuilds the image only when
+  # this directory changes, and a branch or tag can move without changing it.
   ref:
-    default: v0.1.0
-    description: midge tag or commit to install
-    pattern: '^[A-Za-z0-9._/-]+$'
+    default: d6f46d7a4568ef7faba5170f96bd340ac4855562  # v0.1.0
+    description: midge commit to install (full 40-character id)
+    pattern: '^[0-9a-f]{40}$'
     buildArg: MIDGE_REF
 
 capabilities:

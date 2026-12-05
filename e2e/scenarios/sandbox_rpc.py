@@ -6,8 +6,10 @@
 
 Unlike the other scenarios this does not use the e2e container: it builds the
 real kit in `sandbox/midge/` and talks to it the way an embedder would. The
-kit installs midge from the tag in `midge.yaml`, so the *server* is that
-release; the *client* (`midge.rpc.client`) is this checkout's.
+kit installs midge from the commit in `midge.yaml`, so the *server* is that
+release; the *client* (`midge.rpc.client`) is this checkout's. A second
+sandbox, created with `--clone`, checks what the `sandbox-env` skill says about
+the two workspace modes.
 
 Needs `sbx` and a running Docker daemon. The real-model turn needs the OpenAI
 secret (`sbx secret set openai`); without it the turn reaches OpenAI through
@@ -19,6 +21,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import shutil
 import signal
 import subprocess
@@ -44,6 +47,7 @@ def _vendored_client():
 MidgeClient = _vendored_client().MidgeClient
 
 NAME = "midge-e2e-sandbox-rpc"
+CLONE_NAME = "midge-e2e-sandbox-clone"
 KIT = ROOT / "sandbox" / "midge"
 WORKSPACE = ROOT / "e2e" / ".state" / "sandbox-ws"
 FIRST_LINE = "toybox sandbox probe 5521"
@@ -135,6 +139,40 @@ def setup() -> bool:
     check(created.returncode == 0, "sbx create from the kit",
           f"{time.monotonic() - t0:.0f}s" if created.returncode == 0 else created.stdout[-400:] + created.stderr[-400:])
     return created.returncode == 0
+
+
+def pinned_commit() -> None:
+    ref = re.search(r"^\s*default:\s*([0-9a-f]{40})", (KIT / "midge.yaml").read_text(), re.M)
+    head = sbx("exec", "--no-progress", NAME, "git", "-c", "safe.directory=*", "-C", "/opt/midge",
+               "rev-parse", "HEAD", timeout=60).stdout.strip()
+    check(bool(ref) and head == (ref.group(1) if ref else None),
+          "the image's midge is the commit pinned in midge.yaml",
+          f"pinned={ref.group(1) if ref else None} HEAD={head}")
+
+
+def workspace_modes() -> None:
+    skill = (KIT / "skills" / "sandbox-env" / "SKILL.md").read_text()
+    probe = re.search(r"`(test -d /run/sandbox/source[^`]*)`", skill)
+    if probe is None:
+        check(False, "the sandbox-env skill names a mode check")
+        return
+    mounted = sbx("exec", "--no-progress", NAME, "bash", "-c", probe.group(1), timeout=60)
+    check(mounted.stdout.strip() == "mounted", "the skill's mode check says mounted for a mount",
+          mounted.stdout.strip())
+    sbx("rm", "--force", CLONE_NAME, timeout=120)
+    created = sbx("create", "--clone", "--name", CLONE_NAME, str(KIT), str(WORKSPACE))
+    if created.returncode != 0:
+        check(False, "sbx create --clone from the kit", created.stdout[-400:] + created.stderr[-400:])
+        return
+    try:
+        cloned = sbx("exec", "--no-progress", CLONE_NAME, "bash", "-c", probe.group(1), timeout=60)
+        origin = sbx("exec", "--no-progress", CLONE_NAME, "git", "remote", "get-url", "origin",
+                     timeout=60)
+        check(cloned.stdout.strip() == "clone" and origin.stdout.strip() == "/run/sandbox/source",
+              "the skill's mode check says clone under --clone",
+              f"check={cloned.stdout.strip()} origin={origin.stdout.strip()}")
+    finally:
+        sbx("rm", "--force", CLONE_NAME, timeout=180)
 
 
 def raw_session() -> None:
@@ -230,6 +268,8 @@ def main() -> int:
     if not setup():
         return 1 if any(s == "FAIL" for s, _, _ in results) else 0
     try:
+        pinned_commit()
+        workspace_modes()
         raw_session()
         killed_client(signal.SIGTERM)
         killed_client(signal.SIGKILL)
