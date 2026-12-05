@@ -442,6 +442,7 @@ def main(argv: list[str] | None = None) -> None:
         tools=registry,
         system_prompt=full_prompt,
         hooks=hooks,
+        repeat_limit=config.agent.repeat_limit,
     )
     if session is not None:
         agent.history = list(session.messages)

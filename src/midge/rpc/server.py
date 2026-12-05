@@ -132,10 +132,12 @@ class RpcServer:
         self.steering = agent.steering if agent.steering is not None else SteeringQueue()
         agent.steering = self.steering
         self._current_run: asyncio.Task[None] | None = None
-        # Frames are queued, not written inline. The dispatch loop must keep
-        # reading while a slow client is being written to, or `abort` — the one
-        # command that can stop a runaway — cannot be delivered.
-        self._outbox: asyncio.Queue[bytes] = asyncio.Queue(maxsize=OUTBOX_FRAMES)
+        # Frames are queued, not written inline, and in one order. Only the
+        # agent's streamed events wait for a slot: everything else is bounded by
+        # commands or runs, and must never block, or the dispatch loop stops
+        # reading and `abort` cannot be delivered (#183).
+        self._outbox: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue()
+        self._event_slots = asyncio.Semaphore(OUTBOX_FRAMES)
         self._write: WriteFn | None = None
         self.host = HostChannel(
             emit_request=self._emit_host_request, emit_cancelled=self._emit_host_cancelled
@@ -173,9 +175,9 @@ class RpcServer:
         try:
             data = op()
         except Refused as e:
-            await self._respond(cmd_id, command, success=False, error=str(e))
+            self._respond(cmd_id, command, success=False, error=str(e))
             return
-        await self._respond(cmd_id, command, success=True, data=data)
+        self._respond(cmd_id, command, success=True, data=data)
 
     async def serve(self, *, read_line: ReadLineFn, write: WriteFn) -> None:
         self._write = write
@@ -185,7 +187,7 @@ class RpcServer:
             # First, before any command is read: a client learns what it is
             # talking to without having to ask, and can refuse a protocol it
             # does not know before sending anything.
-            await self._emit(
+            self._emit(
                 {"type": "ready", "protocol": PROTOCOL_VERSION, "midge": __version__}
             )
             while True:
@@ -193,7 +195,7 @@ class RpcServer:
                     line = await read_line()
                 except LineTooLong as e:
                     _logger.warning("rpc_line_too_long size=%d limit=%d", e.size, e.limit)
-                    await self._respond(None, "parse", success=False, error=str(e))
+                    self._respond(None, "parse", success=False, error=str(e))
                     continue
                 if not line:
                     break
@@ -206,10 +208,10 @@ class RpcServer:
                 try:
                     cmd = json.loads(stripped)
                 except json.JSONDecodeError as e:
-                    await self._respond(None, "parse", success=False, error=str(e))
+                    self._respond(None, "parse", success=False, error=str(e))
                     continue
                 if not isinstance(cmd, dict):
-                    await self._respond(
+                    self._respond(
                         None, "parse", success=False, error="command must be a JSON object"
                     )
                     continue
@@ -222,7 +224,7 @@ class RpcServer:
                     # failed used to end the process from here.
                     _logger.exception("rpc_command_failed type=%s", cmd.get("type"))
                     command = cmd.get("type")
-                    await self._respond(
+                    self._respond(
                         cmd.get("id") if isinstance(cmd.get("id"), str) else None,
                         command if isinstance(command, str) else "unknown",
                         success=False,
@@ -251,7 +253,7 @@ class RpcServer:
             # Refused rather than run: a client that sent an id is waiting for
             # a response carrying it, and would never learn this one's outcome
             # (#106). Every other malformed field is refused the same way.
-            await self._respond(
+            self._respond(
                 None,
                 cmd_type if isinstance(cmd_type, str) else "unknown",
                 success=False,
@@ -306,7 +308,7 @@ class RpcServer:
                 await self._handle_host_response(cmd_id, cmd)
             case _:
                 _logger.warning("rpc_command_unknown type=%r", cmd_type)
-                await self._respond(
+                self._respond(
                     cmd_id,
                     cmd_type if isinstance(cmd_type, str) else "unknown",
                     success=False,
@@ -316,7 +318,7 @@ class RpcServer:
     async def _handle_prompt(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         message = cmd.get("message")
         if not isinstance(message, str):
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "prompt",
                 success=False,
@@ -326,30 +328,30 @@ class RpcServer:
         try:
             resolved = self.controls.expand(message)
         except (KeyError, OSError) as e:
-            await self._respond(cmd_id, "prompt", success=False, error=str(e))
+            self._respond(cmd_id, "prompt", success=False, error=str(e))
             return
         # A prompt arriving mid-run is queued rather than refused, but the
         # response still says which happened: the client should not have to
         # infer it from whether events follow.
         if self._current_run is not None and not self._current_run.done():
             self.steering.follow_up(resolved)
-            await self._emit_queue_update()
-            await self._respond(
+            self._emit_queue_update()
+            self._respond(
                 cmd_id, "prompt", success=True, data={"accepted": "queued"}
             )
             return
-        await self._respond(cmd_id, "prompt", success=True, data={"accepted": "started"})
+        self._respond(cmd_id, "prompt", success=True, data={"accepted": "started"})
         self._current_run = asyncio.create_task(self._run_until_settled(resolved))
 
-    async def _emit_queue_update(self) -> None:
-        await self._emit({"type": "queue_update", **self.steering.snapshot()})
+    def _emit_queue_update(self) -> None:
+        self._emit({"type": "queue_update", **self.steering.snapshot()})
 
     async def _handle_queue(
         self, cmd_id: str | None, cmd: dict[str, Any], kind: str
     ) -> None:
         message = cmd.get("message")
         if not isinstance(message, str) or not message:
-            await self._respond(
+            self._respond(
                 cmd_id, kind, success=False,
                 error="`message` is required and must be a non-empty string",
             )
@@ -357,15 +359,15 @@ class RpcServer:
         try:
             resolved = self.controls.expand(message)
         except (KeyError, OSError) as e:
-            await self._respond(cmd_id, kind, success=False, error=str(e))
+            self._respond(cmd_id, kind, success=False, error=str(e))
             return
         if kind == "steer":
             queue_id = self.steering.steer(resolved)
         else:
             queue_id = self.steering.follow_up(resolved)
-        await self._emit_queue_update()
+        self._emit_queue_update()
         _logger.info("rpc_queued kind=%s id=%s", kind, queue_id)
-        await self._respond(cmd_id, kind, success=True, data={"queue_id": queue_id})
+        self._respond(cmd_id, kind, success=True, data={"queue_id": queue_id})
 
     async def _run_until_settled(self, message: str | UserMessage) -> None:
         """Run, then keep running while follow-ups are waiting.
@@ -384,13 +386,16 @@ class RpcServer:
                 if queued is None:
                     nxt = None
                 else:
-                    await self._emit_queue_update()
+                    self._emit_queue_update()
                     nxt = queued.message
         finally:
-            await self._emit({"type": "agent_settled"})
+            # No await between the last `take_follow_up` and the task finishing,
+            # so a prompt cannot arrive while this run looks busy and be queued
+            # as a follow-up nothing will take (#183).
+            self._emit({"type": "agent_settled"})
 
     async def _run_prompt(self, message: str | UserMessage) -> None:
-        await self._emit({"type": "user_message", "content": str(
+        self._emit({"type": "user_message", "content": str(
             message.content if isinstance(message, UserMessage) else message
         )})
         saw_error_event = False
@@ -401,22 +406,22 @@ class RpcServer:
                         saw_error_event = True
                     wire = event_to_wire(ev)
                     if wire is not None:
-                        await self._emit(wire)
+                        await self._emit_streamed(wire)
         except asyncio.CancelledError:
             if not saw_error_event:
-                await self._emit(
+                self._emit(
                     {"type": "error", "message": "cancelled", "stop_reason": "aborted"}
                 )
             raise
         except Exception as e:
             _logger.exception("rpc_prompt_failed")
             if not saw_error_event:
-                await self._emit(
+                self._emit(
                     {"type": "error", "message": str(e), "stop_reason": "error"}
                 )
 
     async def _handle_get_commands(self, cmd_id: str | None) -> None:
-        await self._respond(
+        self._respond(
             cmd_id, "get_commands", success=True, data={"commands": self.controls.commands()}
         )
 
@@ -430,7 +435,7 @@ class RpcServer:
             "midge": __version__,
             "host_requests": self.host.kinds,
         }
-        await self._respond(cmd_id, "get_state", success=True, data=data)
+        self._respond(cmd_id, "get_state", success=True, data=data)
 
     async def _handle_get_last_assistant_text(self, cmd_id: str | None) -> None:
         text: str | None = None
@@ -439,7 +444,7 @@ class RpcServer:
                 joined = "".join(c.text for c in m.content if isinstance(c, TextContent))
                 text = joined or None
                 break
-        await self._respond(
+        self._respond(
             cmd_id, "get_last_assistant_text", success=True, data={"text": text}
         )
 
@@ -453,11 +458,11 @@ class RpcServer:
         """
         roots_only = cmd.get("roots_only", True)
         if not isinstance(roots_only, bool):
-            await self._respond(
+            self._respond(
                 cmd_id, "list_sessions", success=False, error="`roots_only` must be a boolean"
             )
             return
-        await self._respond(
+        self._respond(
             cmd_id,
             "list_sessions",
             success=True,
@@ -465,7 +470,7 @@ class RpcServer:
         )
 
     async def _handle_get_profiles(self, cmd_id: str | None) -> None:
-        await self._respond(
+        self._respond(
             cmd_id,
             "get_profiles",
             success=True,
@@ -473,7 +478,7 @@ class RpcServer:
         )
 
     async def _handle_get_system_prompt(self, cmd_id: str | None) -> None:
-        await self._respond(
+        self._respond(
             cmd_id,
             "get_system_prompt",
             success=True,
@@ -487,7 +492,7 @@ class RpcServer:
     async def _handle_set_system_prompt(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         prompt = cmd.get("prompt")
         if not isinstance(prompt, str):
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "set_system_prompt",
                 success=False,
@@ -502,7 +507,7 @@ class RpcServer:
     async def _handle_set_model(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         model = cmd.get("model")
         if not isinstance(model, str) or not model:
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "set_model",
                 success=False,
@@ -515,9 +520,9 @@ class RpcServer:
         try:
             data = await self.controls.compact()
         except Refused as e:
-            await self._respond(cmd_id, "compact", success=False, error=str(e))
+            self._respond(cmd_id, "compact", success=False, error=str(e))
             return
-        await self._respond(cmd_id, "compact", success=True, data=data)
+        self._respond(cmd_id, "compact", success=True, data=data)
 
     async def _handle_clear_context(self, cmd_id: str | None) -> None:
         await self._call(cmd_id, "clear_context", self.controls.clear_context)
@@ -525,7 +530,7 @@ class RpcServer:
     async def _handle_new_session(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         raw_path = cmd.get("path")
         if not isinstance(raw_path, str) or not raw_path:
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "new_session",
                 success=False,
@@ -545,7 +550,7 @@ class RpcServer:
         wire = event_to_wire(event)
         if wire is None:
             return
-        await self._emit({**wire, "agent": envelope})
+        await self._emit_streamed({**wire, "agent": envelope})
 
     async def _handle_use_profile(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         try:
@@ -553,7 +558,7 @@ class RpcServer:
                 {k: v for k, v in cmd.items() if k not in ("id", "type")}
             )
         except ValidationError as e:
-            await self._respond(cmd_id, "use_profile", success=False, error=_summarize(e))
+            self._respond(cmd_id, "use_profile", success=False, error=_summarize(e))
             return
         await self._call(
             cmd_id,
@@ -564,7 +569,7 @@ class RpcServer:
     async def _handle_open_session(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         raw_path = cmd.get("path")
         if not isinstance(raw_path, str) or not raw_path:
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "open_session",
                 success=False,
@@ -579,19 +584,19 @@ class RpcServer:
                 {k: v for k, v in cmd.items() if k not in ("id", "type")}
             )
         except ValidationError as e:
-            await self._respond(cmd_id, "reload", success=False, error=_summarize(e))
+            self._respond(cmd_id, "reload", success=False, error=_summarize(e))
             return
         try:
             data = await self.controls.reload(params.targets)
         except Refused as e:
-            await self._respond(cmd_id, "reload", success=False, error=str(e))
+            self._respond(cmd_id, "reload", success=False, error=str(e))
             return
-        await self._respond(cmd_id, "reload", success=True, data=data)
+        self._respond(cmd_id, "reload", success=True, data=data)
 
     async def _handle_set_session_name(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         name = cmd.get("name")
         if not isinstance(name, str) or not name.strip():
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "set_session_name",
                 success=False,
@@ -603,7 +608,7 @@ class RpcServer:
     async def _handle_set_host_requests(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         kinds = cmd.get("kinds")
         if not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds):
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "set_host_requests",
                 success=False,
@@ -613,14 +618,14 @@ class RpcServer:
         try:
             accepted = self.host.set_kinds(kinds)
         except ValueError as e:
-            await self._respond(cmd_id, "set_host_requests", success=False, error=str(e))
+            self._respond(cmd_id, "set_host_requests", success=False, error=str(e))
             return
-        await self._respond(cmd_id, "set_host_requests", success=True, data={"kinds": accepted})
+        self._respond(cmd_id, "set_host_requests", success=True, data={"kinds": accepted})
 
     async def _handle_host_response(self, cmd_id: str | None, cmd: dict[str, Any]) -> None:
         request_id = cmd.get("request_id")
         if not isinstance(request_id, str) or not request_id:
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "host_response",
                 success=False,
@@ -630,7 +635,7 @@ class RpcServer:
         has_payload = "payload" in cmd
         error = cmd.get("error")
         if has_payload == ("error" in cmd):
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "host_response",
                 success=False,
@@ -638,26 +643,26 @@ class RpcServer:
             )
             return
         if not has_payload and (not isinstance(error, str) or not error):
-            await self._respond(
+            self._respond(
                 cmd_id, "host_response", success=False, error="`error` must be a non-empty string"
             )
             return
         try:
             self.host.resolve(request_id, payload=cmd.get("payload"), error=error)
         except KeyError:
-            await self._respond(
+            self._respond(
                 cmd_id,
                 "host_response",
                 success=False,
                 error=f"no pending request {request_id!r}",
             )
             return
-        await self._respond(cmd_id, "host_response", success=True, data={"request_id": request_id})
+        self._respond(cmd_id, "host_response", success=True, data={"request_id": request_id})
 
     async def _emit_host_request(
         self, request_id: str, kind: str, payload: dict[str, Any], tool_call_id: str | None
     ) -> None:
-        await self._emit(
+        self._emit(
             {
                 "type": "host_request",
                 "request_id": request_id,
@@ -668,7 +673,7 @@ class RpcServer:
         )
 
     async def _emit_host_cancelled(self, request_id: str, reason: CancelReason) -> None:
-        await self._emit(
+        self._emit(
             {"type": "host_request_cancelled", "request_id": request_id, "reason": reason}
         )
 
@@ -676,11 +681,11 @@ class RpcServer:
         try:
             dropped = self.controls.abort()
         except Refused as e:
-            await self._respond(cmd_id, "abort", success=False, error=str(e))
+            self._respond(cmd_id, "abort", success=False, error=str(e))
             return
         if dropped:
-            await self._emit_queue_update()
-        await self._respond(
+            self._emit_queue_update()
+        self._respond(
             cmd_id,
             "abort",
             success=True,
@@ -689,9 +694,9 @@ class RpcServer:
 
     async def _handle_get_messages(self, cmd_id: str | None) -> None:
         data = [m.model_dump(mode="json") for m in self.agent.history]
-        await self._respond(cmd_id, "get_messages", success=True, data=data)
+        self._respond(cmd_id, "get_messages", success=True, data=data)
 
-    async def _respond(
+    def _respond(
         self,
         cmd_id: str | None,
         command: str,
@@ -707,28 +712,37 @@ class RpcServer:
             out["error"] = error
         if data is not None:
             out["data"] = data
-        await self._emit(out)
+        self._emit(out)
 
     async def _pump(self) -> None:
         """Single writer. Being the only one is what keeps frames whole."""
         assert self._write is not None, "_pump started outside serve()"
         while True:
-            line = await self._outbox.get()
+            line, streamed = await self._outbox.get()
             try:
                 await self._write(line)
             except Exception:
                 _logger.exception("rpc_write_failed")
             finally:
+                if streamed:
+                    self._event_slots.release()
                 self._outbox.task_done()
 
-    async def _emit(self, obj: dict[str, Any]) -> None:
+    def _emit(self, obj: dict[str, Any]) -> None:
         assert self._write is not None, "_emit called outside serve()"
         line = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
-        if self._outbox.full():
-            # The queue is deep enough that reaching this means the client has
-            # genuinely stopped, not paused. Stalling the producer is then the
-            # right answer — better than dropping frames or growing without
-            # bound — and it is the agent, not the dispatch loop, that produces
-            # nearly all of them.
+        self._outbox.put_nowait((line, False))
+
+    async def _emit_streamed(self, obj: dict[str, Any]) -> None:
+        """Queue one of the agent's events, waiting for a slot when the client has stopped.
+
+        Stalling the agent is better than dropping frames or growing without
+        bound, and the bound is deep enough that waiting means the client has
+        stopped reading, not paused.
+        """
+        assert self._write is not None, "_emit_streamed called outside serve()"
+        line = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+        if self._event_slots.locked():
             _logger.warning("rpc_outbox_full frames=%d", self._outbox.qsize())
-        await self._outbox.put(line)
+        await self._event_slots.acquire()
+        self._outbox.put_nowait((line, True))
