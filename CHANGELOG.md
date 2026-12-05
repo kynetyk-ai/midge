@@ -17,6 +17,7 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 - `reasoning_effort` in a `[models.*]` entry, sent with every request for that model (#192).
 - Host requests: an extension tool can ask the RPC host and await the answer with `midge.host.request` (`docs/host.md`). The host turns the channel on per kind with `set_host_requests`, answers `host_request` frames with `host_response`, and sees `host_request_cancelled` on timeout or abort; `get_state` reports the declared kinds. `MidgeClient.set_host_requests()` and `MidgeClient.respond()` (#195).
 - `usage` (`{input, output, cached}`) on the `assistant_message_end` RPC frame when the provider reported token counts (#191).
+- A guard against a model repeating one tool call: after `[agent] repeat_limit` (default 5) consecutive calls with the same tool, arguments and result, the result is replaced by a message saying the model is repeating itself, and `tool_call_repeated` is logged (#194).
 
 ### Changed
 

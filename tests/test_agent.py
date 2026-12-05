@@ -9,6 +9,7 @@ import pytest
 from midge.agent import (
     INTERRUPTED_MESSAGE,
     MAX_TOOL_RESULT_CHARS,
+    REPEATED_MESSAGE,
     Agent,
     AgentEnd,
     AgentEvent,
@@ -853,3 +854,89 @@ async def test_between_requests_runs_at_each_loop_edge() -> None:
     assert len(markers) == 1
     assert isinstance(events[-1], AgentEnd)
     assert raw.index(_MARKER) < raw.index(events[-1])
+
+
+def _repeating_turns(args: list[str]) -> list[list[Any]]:
+    turns: list[list[Any]] = [
+        [tcall(index=0, id=f"c{i}", name="peek", args=a), finish("tool_use")]
+        for i, a in enumerate(args)
+    ]
+    return [*turns, [say("done"), finish()]]
+
+
+def _results(agent: Agent) -> list[ToolResultMessage]:
+    return [m for m in agent.history if isinstance(m, ToolResultMessage)]
+
+
+def _text(result: ToolResultMessage) -> str:
+    block = result.content[0]
+    assert isinstance(block, TextContent)
+    return block.text
+
+
+async def test_the_nth_identical_call_with_an_identical_result_is_replaced(caplog) -> None:
+    @tool(read_only=True)
+    async def peek(path: str) -> str:
+        return "same"
+
+    client = Client()
+    install(client, _repeating_turns(['{"path": "a"}'] * 4))
+    agent = Agent(client=client, model="m", tools=ToolRegistry([peek]), repeat_limit=3)
+
+    with caplog.at_level("WARNING", logger="midge.agent"):
+        await agent.run("go")
+
+    results = _results(agent)
+    assert [_text(r) for r in results[:2]] == ["same", "same"]
+    assert [r.is_error for r in results] == [False, False, True, True]
+    assert _text(results[2]) == REPEATED_MESSAGE.format(name="peek", count=3)
+    assert _text(results[3]) == REPEATED_MESSAGE.format(name="peek", count=4)
+    logged = [r.getMessage() for r in caplog.records if "tool_call_repeated" in r.getMessage()]
+    assert logged == ["tool_call_repeated tool=peek count=3", "tool_call_repeated tool=peek count=4"]
+
+
+async def test_different_arguments_or_results_reset_the_count() -> None:
+    outputs = iter(["one", "one", "two", "two"])
+
+    @tool(read_only=True)
+    async def peek(path: str) -> str:
+        return next(outputs) if path == "a" else "b"
+
+    client = Client()
+    a, b = '{"path": "a"}', '{"path": "b"}'
+    install(client, _repeating_turns([a, a, b, a, a]))
+    agent = Agent(client=client, model="m", tools=ToolRegistry([peek]), repeat_limit=2)
+
+    await agent.run("go")
+
+    # a:one, a:one (replaced), b, a:two, a:two (replaced).
+    assert [r.is_error for r in _results(agent)] == [False, True, False, False, True]
+
+
+async def test_the_guard_is_off_by_default() -> None:
+    @tool(read_only=True)
+    async def peek(path: str) -> str:
+        return "same"
+
+    client = Client()
+    install(client, _repeating_turns(['{"path": "a"}'] * 6))
+    agent = Agent(client=client, model="m", tools=ToolRegistry([peek]))
+
+    await agent.run("go")
+
+    assert not any(r.is_error for r in _results(agent))
+
+
+async def test_a_new_run_starts_the_count_again() -> None:
+    @tool(read_only=True)
+    async def peek(path: str) -> str:
+        return "same"
+
+    client = Client()
+    install(client, [*_repeating_turns(['{"path": "a"}']), *_repeating_turns(['{"path": "a"}'])])
+    agent = Agent(client=client, model="m", tools=ToolRegistry([peek]), repeat_limit=2)
+
+    await agent.run("first")
+    await agent.run("second")
+
+    assert [r.is_error for r in _results(agent)] == [False, False]

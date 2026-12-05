@@ -461,6 +461,7 @@ class Controls:
             session=self.session,
             subagents=self.subagents,
             on_event=self.on_subagent_event,
+            repeat_limit=self.agent.repeat_limit,
         )
 
     async def compact(self) -> dict[str, Any]:
