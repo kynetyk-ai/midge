@@ -204,6 +204,10 @@ max_delay = 60.0
 # paragraphs. Env: MIDGE_SYSTEM_PROMPT
 # system_prompt = "You are a research assistant for a small biotech team."
 # system_prompt_file = ".midge/prompt.md"
+# After this many consecutive calls to the same tool with the same arguments
+# and the same result, the result is replaced by a message telling the model it
+# is repeating itself. 0 turns the guard off. File-only.
+# repeat_limit = 5
 
 
 [tools]

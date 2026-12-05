@@ -115,6 +115,8 @@ class SubagentRuntime:
     # Where a nested agent's events go: raw events plus an envelope, never
     # wire-shaped. `event_to_wire` stays the one mapping layer, in `rpc/wire.py`.
     on_event: SubagentEvent | None = None
+    # The parent's `Agent.repeat_limit`, so a delegated loop is caught too.
+    repeat_limit: int = 0
 
 
 # A child inherits tool policy and nothing else. `tool_call` and `tool_result`
@@ -252,6 +254,7 @@ def bind_subagents(
     session: Session | None = None,
     subagents: SubagentConfig | None = None,
     on_event: SubagentEvent | None = None,
+    repeat_limit: int = 0,
 ) -> None:
     """Give every `SubagentTool` in `registry` what it needs to run a child.
 
@@ -272,6 +275,7 @@ def bind_subagents(
         timeout=limits.timeout,
         max_timeout=limits.max_timeout,
         on_event=on_event,
+        repeat_limit=repeat_limit,
     )
     bound = 0
     for t in registry:
@@ -461,6 +465,7 @@ async def _run(
         # Tool policy is inherited so a blocked call stays blocked when it is
         # delegated; everything else is dropped. See `INHERITED_EVENTS`.
         hooks=_ChildHooks(runtime.hooks) if runtime.hooks is not None else None,
+        repeat_limit=runtime.repeat_limit,
     )
 
     # Queueing behind the concurrency limit should not leave an empty
