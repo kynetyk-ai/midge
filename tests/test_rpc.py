@@ -390,6 +390,7 @@ async def test_get_state_reports_model_and_counts() -> None:
         "messages": 2,
         "protocol": PROTOCOL_VERSION,
         "midge": __version__,
+        "host_requests": [],
     }
     inbox.close()
     await task

@@ -22,6 +22,7 @@ from typing import Any
 
 from midge.agent import Agent
 from midge.client import Client
+from midge.host import HostTimeout, request
 from midge.messages import AssistantMessage, Message, TextContent, UserMessage
 from midge.persistence import Session
 from midge.rpc import RpcServer
@@ -58,6 +59,14 @@ async def _session_frames(tmp_path: Path) -> list[dict[str, Any]]:
         """Echo."""
         return text
 
+    @tool
+    async def ask(question: str) -> str:
+        """Ask the host."""
+        try:
+            return str(await request("contract.ask", {"question": question}, timeout=0.2))
+        except HostTimeout as e:
+            return str(e)
+
     client = Client()
     install(
         client,
@@ -68,7 +77,7 @@ async def _session_frames(tmp_path: Path) -> list[dict[str, Any]]:
             [say("## Goal\nagain"), finish()],  # the `compact` command
         ],
     )
-    agent = Agent(client=client, model="m", tools=ToolRegistry([echo]))
+    agent = Agent(client=client, model="m", tools=ToolRegistry([echo, ask]))
     agent.history = _long_history()
     session = Session.new(tmp_path / "s.jsonl", model="m")
     server = RpcServer(
@@ -147,6 +156,28 @@ async def _session_frames(tmp_path: Path) -> list[dict[str, Any]]:
     await asyncio.sleep(0.05)
     await send({"id": "ab2", "type": "abort"})
     await until("agent_settled", 3)
+
+    # Host requests: declared, asked, answered; then one that times out.
+    # Compaction is already covered above and would interleave summary turns.
+    server.controls.compaction_threshold = None
+    await send({"id": "hk", "type": "set_host_requests", "kinds": ["contract.ask"]})
+    install(
+        client,
+        [
+            [*whole_call("ask", '{"question": "a"}'), finish("tool_use")],
+            [say("ok"), finish()],
+            [*whole_call("ask", '{"question": "b"}'), finish("tool_use")],
+            [say("ok"), finish()],
+        ],
+    )
+    await send({"id": "p4", "type": "prompt", "message": "ask"})
+    await until("host_request")
+    request_id = next(f for f in frames if f.get("type") == "host_request")["request_id"]
+    await send({"id": "hr", "type": "host_response", "request_id": request_id, "payload": "yes"})
+    await until("agent_settled", 4)
+    await send({"id": "p5", "type": "prompt", "message": "ask again"})
+    await until("host_request_cancelled")
+    await until("agent_settled", 5)
 
     await lines.put(b"")
     held.set()

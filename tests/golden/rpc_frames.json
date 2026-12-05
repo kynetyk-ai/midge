@@ -126,6 +126,7 @@
   {
     "command": "get_state",
     "data": [
+      "host_requests",
       "messages",
       "midge",
       "model",
@@ -149,6 +150,20 @@
       "appended",
       "base",
       "prompt"
+    ],
+    "keys": [
+      "command",
+      "data",
+      "id",
+      "success",
+      "type"
+    ],
+    "type": "response"
+  },
+  {
+    "command": "host_response",
+    "data": [
+      "request_id"
     ],
     "keys": [
       "command",
@@ -249,6 +264,20 @@
       "skills",
       "targets",
       "tools"
+    ],
+    "keys": [
+      "command",
+      "data",
+      "id",
+      "success",
+      "type"
+    ],
+    "type": "response"
+  },
+  {
+    "command": "set_host_requests",
+    "data": [
+      "kinds"
     ],
     "keys": [
       "command",
@@ -409,6 +438,16 @@
   },
   {
     "keys": [
+      "kind",
+      "payload",
+      "request_id",
+      "tool_call_id",
+      "type"
+    ],
+    "type": "host_request"
+  },
+  {
+    "keys": [
       "message",
       "stop_reason",
       "type"
@@ -430,6 +469,14 @@
       "type"
     ],
     "type": "assistant_message_end"
+  },
+  {
+    "keys": [
+      "reason",
+      "request_id",
+      "type"
+    ],
+    "type": "host_request_cancelled"
   },
   {
     "keys": [

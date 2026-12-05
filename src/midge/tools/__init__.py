@@ -7,6 +7,8 @@ from typing import Any, overload
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
+from midge.host import current_tool_call_id
+
 ToolFn = Callable[..., Awaitable[Any]]
 
 
@@ -190,4 +192,8 @@ class ToolRegistry:
         t = self._tools.get(name)
         if t is None:
             raise ToolNotFound(f"Tool {name!r} not registered")
-        return await t.invoke(arguments, call_id=call_id)
+        token = current_tool_call_id.set(call_id)
+        try:
+            return await t.invoke(arguments, call_id=call_id)
+        finally:
+            current_tool_call_id.reset(token)

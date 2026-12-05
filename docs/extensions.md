@@ -31,6 +31,8 @@ NOTES = Profile(
 midge --extension-dir examples/notes_extension --profile notes
 ```
 
+A tool can ask the RPC host a question and wait for the answer; see [host requests](host.md).
+
 [`examples/notes_extension/notes.py`](../examples/notes_extension/notes.py) is a complete domain in one file. [retargeting](retargeting.md) walks through building one.
 
 ## What the loader collects
