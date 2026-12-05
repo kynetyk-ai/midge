@@ -25,6 +25,7 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 
 ### Fixed
 
+- A profile selected at startup (`--profile`, a resumed session's profile, or `[profiles] default`) no longer limits later `use_profile` switches to its own tools; a switch projects from every discovered tool (#176).
 - RPC: a client that stops reading no longer stops the server from reading commands. Responses, `queue_update`, `agent_settled`, `error` from an abort and host-request frames skip the outbox bound, so `abort` is handled while the outbox is full. A prompt sent as a run settles into a stalled client now starts a run instead of being queued as a follow-up nothing takes (#183).
 
 ## [0.1.0] - 2026-10-03

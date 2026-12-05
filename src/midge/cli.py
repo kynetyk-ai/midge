@@ -367,6 +367,7 @@ def main(argv: list[str] | None = None) -> None:
         _logger.error("startup_profile_unknown profile=%s available=%s", selected, available)
         raise SystemExit(f"profile {selected!r} was not discovered; available: {available}")
 
+    discovered_tools = registry
     active = profiles.get(selected) if selected is not None else None
     if active is not None:
         durable = active.prompt
@@ -473,6 +474,9 @@ def main(argv: list[str] | None = None) -> None:
         extension_sources=extension_sources,
         builtin_tools=config.tools.builtin,
         skill_sources=skill_sources,
+        # The startup profile narrowed `registry`; a later switch projects from
+        # everything loaded.
+        discovered_tools=discovered_tools,
     )
 
     async def _start() -> None:
