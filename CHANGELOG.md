@@ -16,6 +16,7 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 - `MidgeClient(max_frame_bytes=...)` and `MidgeClient.stderr_tail()`.
 - `reasoning_effort` in a `[models.*]` entry, sent with every request for that model (#192).
 - Host requests: an extension tool can ask the RPC host and await the answer with `midge.host.request` (`docs/host.md`). The host turns the channel on per kind with `set_host_requests`, answers `host_request` frames with `host_response`, and sees `host_request_cancelled` on timeout or abort; `get_state` reports the declared kinds. `MidgeClient.set_host_requests()` and `MidgeClient.respond()` (#195).
+- `reasoning_effort` on `Profile` and `@subagent`, overriding the model's `[models.*]` value for requests made under that profile or by that sub-agent. `get_profiles` reports it (#196).
 
 ### Changed
 

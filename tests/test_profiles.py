@@ -9,15 +9,20 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from midge.config import ProviderConfig
+from midge.agent import Agent
+from midge.client import Client
+from midge.commands import Controls
+from midge.config import ModelOptions, ProviderConfig
 from midge.extensions import load_extensions
-from midge.hooks import Hooks
+from midge.hooks import BeforeProviderRequest, Hooks, ProviderRequestResult
 from midge.profiles import Profile, ProfileSet, validate
 from midge.providers import ModelRegistry
 from midge.tools import ToolRegistry, tool
+from tests.fakes import FakeProvider, finish, say
 
 _PROFILE = """
 from midge.profiles import Profile
@@ -361,3 +366,81 @@ def test_tools_stay_an_allowlist_not_a_decision(tmp_path: Path) -> None:
 
     assert validate(profiles, tools=_tools("read", "bash", "write"), hook_names=set()) == []
     assert "reviewer" in profiles
+
+
+# --- reasoning_effort (#196) ------------------------------------------------
+
+
+@pytest.mark.parametrize("effort", ["", "  ", 3])
+def test_a_reasoning_effort_that_is_not_text_drops_the_profile(effort: Any) -> None:
+    profiles = ProfileSet()
+    profiles.add(Profile(name="p", description="d", prompt="go", reasoning_effort=effort))
+
+    diagnostics = validate(profiles, tools=_tools(), hook_names=set())
+
+    assert [d.event for d in diagnostics] == ["profile_reasoning_effort_invalid"]
+    assert len(profiles) == 0
+
+
+def test_any_reasoning_effort_text_is_accepted_unchecked() -> None:
+    profiles = ProfileSet()
+    profiles.add(Profile(name="p", description="d", prompt="go", reasoning_effort="whatever"))
+
+    assert validate(profiles, tools=_tools(), hook_names=set()) == []
+
+
+def _effort_controls(
+    monkeypatch: pytest.MonkeyPatch, *profiles: Profile, hooks: Hooks | None = None
+) -> tuple[Controls, list[dict[str, Any]]]:
+    """Controls over a client whose registry gives model "m" a default of "high"."""
+    registry = ModelRegistry(
+        models={"m": "a"},
+        providers={"a": ProviderConfig()},
+        options={"m": ModelOptions(reasoning_effort="high")},
+    )
+    provider = FakeProvider([[say("ok"), finish()] for _ in range(3)])
+    monkeypatch.setattr(registry, "provider_for", lambda model: provider)
+    agent = Agent(client=Client(registry=registry), model="m", hooks=hooks)
+    pset = ProfileSet()
+    for p in profiles:
+        pset.add(p)
+    return Controls(agent, profiles=pset), provider.bodies
+
+
+async def _turn(controls: Controls) -> None:
+    async for _ in controls.agent.stream("hi"):
+        pass
+
+
+async def test_a_profiles_reasoning_effort_beats_the_models_and_a_switch_clears_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    low = Profile(name="low", description="d", prompt="go", reasoning_effort="low")
+    plain = Profile(name="plain", description="d", prompt="go")
+    controls, bodies = _effort_controls(monkeypatch, low, plain)
+
+    controls.use_profile("low")
+    await _turn(controls)
+    controls.use_profile("plain")
+    await _turn(controls)
+
+    assert [b["reasoning_effort"] for b in bodies] == ["low", "high"]
+    assert [p["reasoning_effort"] for p in controls.profile_list()] == ["low", None]
+
+
+async def test_an_explicit_request_kwarg_beats_the_profiles_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hooks = Hooks()
+
+    def explicit(ev: BeforeProviderRequest, ctx: object) -> ProviderRequestResult:
+        return ProviderRequestResult(kwargs={**ev.kwargs, "reasoning_effort": "minimal"})
+
+    hooks.on("before_provider_request", explicit)
+    low = Profile(name="low", description="d", prompt="go", reasoning_effort="low")
+    controls, bodies = _effort_controls(monkeypatch, low, hooks=hooks)
+
+    controls.use_profile("low")
+    await _turn(controls)
+
+    assert bodies[0]["reasoning_effort"] == "minimal"

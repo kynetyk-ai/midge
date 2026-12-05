@@ -186,6 +186,18 @@ async def test_child_model_overrides_and_empty_inherits() -> None:
     assert captured[0]["model"] == "parent-model"
 
 
+async def test_a_childs_reasoning_effort_is_sent_and_never_inherited() -> None:
+    registry, client = _bound(_explorer(reasoning_effort="low"), turns=[_says("ok")])
+    captured = install(client, [_says("ok")])
+    await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
+    assert captured[0]["reasoning_effort"] == "low"
+
+    registry, client = _bound(_explorer(), turns=[_says("ok")])
+    captured = install(client, [_says("ok")])
+    await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
+    assert "reasoning_effort" not in captured[0]
+
+
 async def test_child_registry_is_exactly_the_allowlist() -> None:
     registry, client = _bound(_explorer(), turns=[_says("ok")])
     captured = install(client, [_says("ok")])
@@ -449,6 +461,23 @@ def test_a_declared_model_is_checked_against_the_registry() -> None:
 def test_an_empty_model_registry_is_permissive() -> None:
     t = _explorer(model="anything-at-all")
     registry = ToolRegistry([read, t])
+
+    assert subagent_validate(registry) == []
+    assert "spawn_explore" in registry
+
+
+@pytest.mark.parametrize("effort", ["", "  ", 3])
+def test_a_reasoning_effort_that_is_not_text_drops_the_agent(effort: Any) -> None:
+    registry = ToolRegistry([read, _explorer(reasoning_effort=effort)])
+
+    diagnostics = subagent_validate(registry)
+
+    assert [d.event for d in diagnostics] == ["subagent_reasoning_effort_invalid"]
+    assert "spawn_explore" not in registry
+
+
+def test_any_reasoning_effort_text_is_accepted_unchecked() -> None:
+    registry = ToolRegistry([read, _explorer(reasoning_effort="whatever")])
 
     assert subagent_validate(registry) == []
     assert "spawn_explore" in registry

@@ -170,9 +170,13 @@ class Agent:
         system_prompt: str | None = None,
         hooks: Hooks | None = None,
         steering: SteeringQueue | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.client = client
         self.model = model
+        # Set by a profile or a sub-agent; None leaves the model's configured
+        # default to the client.
+        self.reasoning_effort = reasoning_effort
         self.tools = tools or ToolRegistry()
         self.system_prompt = system_prompt
         self.hooks = hooks
@@ -230,6 +234,8 @@ class Agent:
             tools = self.tools.schemas() or None
             system = system_prompt
             extra: dict[str, Any] = {}
+            if self.reasoning_effort is not None:
+                extra["reasoning_effort"] = self.reasoning_effort
 
             if self.hooks is not None:
                 ctx_res = await self.hooks.emit(Context(messages=list(messages)))

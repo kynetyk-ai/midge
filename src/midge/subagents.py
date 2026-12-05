@@ -82,6 +82,8 @@ class SubagentSpec:
     prompt: str
     tools: tuple[str, ...] = ()
     model: str = ""
+    # Not inherited from the parent: None leaves the child's model default.
+    reasoning_effort: str | None = None
     # None means "whatever `[subagents] timeout` says". A concrete default here
     # would make the config key unreachable, the same trap an argparse
     # `default=` sets.
@@ -212,6 +214,7 @@ def subagent(
     prompt: str,
     tools: tuple[str, ...] = (),
     model: str = "",
+    reasoning_effort: str | None = None,
     timeout: float | None = None,
     name: str | None = None,
 ) -> Callable[[ToolFn], SubagentTool]:
@@ -236,6 +239,7 @@ def subagent(
                 prompt=prompt,
                 tools=tuple(tools),
                 model=model,
+                reasoning_effort=reasoning_effort,
                 timeout=timeout,
             ),
         )
@@ -320,6 +324,16 @@ def validate(
                         "model": spec.model,
                         "registered": ",".join(models.names()),
                     },
+                )
+            )
+            continue
+        effort = spec.reasoning_effort
+        if effort is not None and not (isinstance(effort, str) and effort.strip()):
+            registry.remove(name)
+            diagnostics.append(
+                Diagnostic(
+                    "subagent_reasoning_effort_invalid",
+                    {"agent": spec.name, "value": repr(effort)},
                 )
             )
             continue
@@ -458,6 +472,7 @@ async def _run(
         model=spec.model or runtime.model,
         tools=_child_registry(spec, runtime, call_id),
         system_prompt=spec.prompt,
+        reasoning_effort=spec.reasoning_effort,
         # Tool policy is inherited so a blocked call stays blocked when it is
         # delegated; everything else is dropped. See `INHERITED_EVENTS`.
         hooks=_ChildHooks(runtime.hooks) if runtime.hooks is not None else None,

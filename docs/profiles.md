@@ -25,6 +25,7 @@ REVIEWER = Profile(
 | `name`, `description` | How the profile is selected and listed. |
 | `prompt` | The base system prompt. It replaces `[agent] system_prompt` and the built-in default. |
 | `model` | The model to switch to. Empty (the default) keeps whatever model the agent is running. |
+| `reasoning_effort` | Sent with every request made under the profile, whatever the model, overriding the model's `[models.*]` default (see [config](config.md)). Unset (the default) leaves that default. The value is passed through unchecked. |
 | `tools` | The tools the agent has under this profile, by name. Discovered tools not listed here are unavailable. |
 | `hooks` | `True` or `False` for every discovered hook source, keyed by the extension file's stem (`approve.py` is `"approve"`). |
 
@@ -41,6 +42,7 @@ Profiles are validated once, after every extension has loaded, because a profile
 | A hook source that was not discovered | `profile_hook_unknown` |
 | A discovered hook source missing from `hooks` | `profile_hook_undecided` |
 | A model not in a non-empty model registry | `profile_model_unregistered` |
+| A `reasoning_effort` that is not a non-empty string | `profile_reasoning_effort_invalid` |
 
 `hooks` must decide every discovered hook source. Leaving a tool out of `tools` gives a less capable agent; leaving a hook out would give an unguarded one, so omission is an error. Adding a new hook-bearing extension therefore invalidates each existing profile until it names the new source.
 

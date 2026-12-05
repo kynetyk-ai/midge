@@ -38,7 +38,7 @@ Handlers for one event run in registration order. The last column says how their
 | `session_end` | Process exit, in both modes. Carries the session `path`. | Nothing. | Observation only. |
 | `turn_start` | A prompt arrives, before it enters history. | `TurnStartResult(messages=, system_prompt=)`: messages to insert ahead of the prompt, and a system prompt for this turn only. | Messages accumulate; each handler sees the previous handler's system prompt. |
 | `context` | Before each model request. | `ContextResult(messages=)`: the messages to send for this request. History is unchanged. | Chained. |
-| `before_provider_request` | Before each model request, after `context`. | `ProviderRequestResult(model=, system=, tools=, kwargs=)`. | Each non-`None` field replaces the current value; the next handler sees the result. |
+| `before_provider_request` | Before each model request, after `context`. | `ProviderRequestResult(model=, system=, tools=, kwargs=)`. The event's `kwargs` holds the active profile's or sub-agent's `reasoning_effort`, if set; a `kwargs` result replaces it. | Each non-`None` field replaces the current value; the next handler sees the result. |
 | `after_provider_response` | A model response is complete, before it enters history. | `ProviderResponseResult(message=)`: a replacement `AssistantMessage`. | Chained. |
 | `message_end` | After the response is appended to history. | Nothing. | Observation only. |
 | `tool_call` | Once per tool call, before any call in the message runs. | `ToolCallResult(block=, reason=, arguments=)`. | Argument rewrites chain; the first `block=True` stops the chain. |

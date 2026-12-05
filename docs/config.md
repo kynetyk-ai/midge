@@ -76,7 +76,7 @@ provider = "local"
 
 A provider entry accepts `kind` (the adapter, default `openai`), `base_url`, `api_key_env` and `include_usage`. The adapters themselves are described in [providers](providers.md).
 
-A model entry accepts `provider` and, optionally, `reasoning_effort`, which is sent with every request for that model: as `reasoning_effort` on chat completions and as `reasoning.effort` on the Responses API. midge passes the value through unchecked, so the accepted values are the vendor's (OpenAI's include `none`, `minimal`, `low`, `medium`, `high`). Without it, the server's default applies, which for some local thinking models is their highest level.
+A model entry accepts `provider` and, optionally, `reasoning_effort`, which is sent with every request for that model: as `reasoning_effort` on chat completions and as `reasoning.effort` on the Responses API. midge passes the value through unchecked, so the accepted values are the vendor's (OpenAI's include `none`, `minimal`, `low`, `medium`, `high`). Without it, the server's default applies, which for some local thinking models is their highest level. A [profile](profiles.md) or [sub-agent](subagents.md) can set its own `reasoning_effort`, which takes precedence over the model's; a `reasoning_effort` passed directly to `Client.stream` (or set by a `before_provider_request` hook) takes precedence over both.
 
 ```toml
 [models."inkling-2-mini:26b-a5b"]
