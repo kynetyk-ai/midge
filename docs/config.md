@@ -84,10 +84,13 @@ A provider entry accepts `kind` (the adapter, default `openai`), `base_url`, `ap
 
 A model entry accepts `provider` and, optionally, `reasoning_effort`, which is sent with every request for that model: as `reasoning_effort` on chat completions and as `reasoning.effort` on the Responses API. midge passes the value through unchecked, so the accepted values are the vendor's (OpenAI's include `none`, `minimal`, `low`, `medium`, `high`). Without it, the server's default applies, which for some local thinking models is their highest level. A [profile](profiles.md) or [sub-agent](subagents.md) can set its own `reasoning_effort`, which takes precedence over the model's; a `reasoning_effort` passed directly to `Client.stream` (or set by a `before_provider_request` hook) takes precedence over both.
 
+A model entry also accepts `max_output_tokens`, a positive integer capping the tokens one response may generate. It is sent as `max_output_tokens` on the Responses API and as `max_tokens` on chat completions, the field Ollama and LM Studio read. Whether reasoning tokens count against it is the server's decision; OpenAI counts them. Without it, no cap is sent and the server's own limit applies, which on a local server can be the whole context window. A response cut off by the cap ends with `stop_reason` `length` (see [agent loop](agent-loop.md)). Profiles, sub-agents and explicit request kwargs take precedence in the same order as for `reasoning_effort`.
+
 ```toml
 [models."inkling-2-mini:26b-a5b"]
 provider = "local"
 reasoning_effort = "low"
+max_output_tokens = 8192
 ```
 
 An empty registry is permissive: any model id is accepted and goes to the single provider. Once at least one `[models]` entry exists, only listed models are usable. Startup exits if the configured model is not listed, and `set_model` refuses an unlisted one. A profile or sub-agent naming an unlisted model is dropped at startup (see [profiles](profiles.md) and [subagents](subagents.md)).

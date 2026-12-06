@@ -213,6 +213,9 @@ class ModelOptions:
     """
 
     reasoning_effort: str | None = None
+    # The most tokens one response may generate. None sends no limit, leaving
+    # the server's own.
+    max_output_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -416,7 +419,8 @@ def _models(src: _Source) -> tuple[dict[str, str], dict[str, ModelOptions]]:
     """
     models: dict[str, str] = {}
     options: dict[str, ModelOptions] = {}
-    for name, table in src.tables("models", keys=("provider", "reasoning_effort")).items():
+    keys = ("provider", "reasoning_effort", "max_output_tokens")
+    for name, table in src.tables("models", keys=keys).items():
         raw = table.get("provider")
         provider = _as(src, f"models.{name}.provider", raw, str)
         if provider:
@@ -424,8 +428,15 @@ def _models(src: _Source) -> tuple[dict[str, str], dict[str, ModelOptions]]:
             effort = _as(
                 src, f"models.{name}.reasoning_effort", table.get("reasoning_effort"), str
             )
-            if effort:
-                options[name] = ModelOptions(reasoning_effort=effort)
+            key = f"models.{name}.max_output_tokens"
+            cap = _as(src, key, table.get("max_output_tokens"), int)
+            if cap is not None and cap < 1:
+                src.report(
+                    "config_value_invalid", {"key": key, "want": "int >= 1", "got": repr(cap)}
+                )
+                cap = None
+            if effort or cap is not None:
+                options[name] = ModelOptions(reasoning_effort=effort or None, max_output_tokens=cap)
         elif raw is None:
             # Only when it is genuinely absent — a wrong type already reported.
             src.report("config_model_provider_missing", {"model": name})

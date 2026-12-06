@@ -176,6 +176,7 @@ class Agent:
         hooks: Hooks | None = None,
         steering: SteeringQueue | None = None,
         reasoning_effort: str | None = None,
+        max_output_tokens: int | None = None,
         repeat_limit: int = 0,
     ) -> None:
         self.client = client
@@ -183,6 +184,7 @@ class Agent:
         # Set by a profile or a sub-agent; None leaves the model's configured
         # default to the client.
         self.reasoning_effort = reasoning_effort
+        self.max_output_tokens = max_output_tokens
         self.tools = tools or ToolRegistry()
         self.system_prompt = system_prompt
         self.hooks = hooks
@@ -245,6 +247,8 @@ class Agent:
             extra: dict[str, Any] = {}
             if self.reasoning_effort is not None:
                 extra["reasoning_effort"] = self.reasoning_effort
+            if self.max_output_tokens is not None:
+                extra["max_output_tokens"] = self.max_output_tokens
 
             if self.hooks is not None:
                 ctx_res = await self.hooks.emit(Context(messages=list(messages)))
@@ -298,6 +302,10 @@ class Agent:
                 # prompt — which is what makes steering feel immediate.
                 steered = self._drain_steering(new_messages)
                 if not steered:
+                    if not partial.content:
+                        _logger.info(
+                            "turn_ended_empty model=%s stop=%s", model, partial.stop_reason
+                        )
                     break
                 for ev in steered:
                     yield ev

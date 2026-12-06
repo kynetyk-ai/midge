@@ -173,6 +173,34 @@ async def test_a_stalled_writer_does_not_stop_the_dispatch_loop() -> None:
     await asyncio.wait_for(task, timeout=5)
 
 
+async def test_a_gone_client_is_logged_once_and_later_frames_dropped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from midge.agent import Agent
+    from midge.client import Client
+    from midge.rpc.server import RpcServer
+
+    attempts: list[bytes] = []
+
+    async def broken_write(data: bytes) -> None:
+        attempts.append(data)
+        raise BrokenPipeError(32, "Broken pipe")
+
+    inbox: asyncio.Queue[bytes] = asyncio.Queue()
+    for i in range(3):
+        inbox.put_nowait(f'{{"id":"s{i}","type":"get_state"}}\n'.encode())
+    inbox.put_nowait(b"")
+
+    server = RpcServer(Agent(client=Client(), model="m"))
+    with caplog.at_level("DEBUG", logger="midge.rpc.server"):
+        await asyncio.wait_for(server.serve(read_line=inbox.get, write=broken_write), timeout=5)
+
+    failures = [r for r in caplog.records if r.getMessage().startswith("rpc_write_failed")]
+    assert len(failures) == 1
+    assert failures[0].exc_info is not None
+    assert len(attempts) == 1
+
+
 def test_writer_falls_back_to_blocking_for_a_regular_file(tmp_path: Path) -> None:
     """`midge --rpc > out.jsonl`: asyncio refuses to wrap a regular file, and a
     file has no reader to stall behind, so blocking writes are correct there."""

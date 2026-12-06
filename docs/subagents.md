@@ -42,6 +42,7 @@ function name, or plus `name=` if given. The decorator's arguments:
 | `tools` | Names of the parent's tools the child may call. Empty means none |
 | `model` | The child's model. Empty means the parent's current model |
 | `reasoning_effort` | Sent with every request the child makes, overriding its model's `[models.*]` default (see [config](config.md)). Unset means that default; the parent's profile setting is not inherited |
+| `max_output_tokens` | A positive integer capping each response the child generates, overriding its model's `[models.*]` default. Unset means that default; the parent's profile setting is not inherited |
 | `timeout` | Seconds the child may run. Unset means `[subagents] timeout` |
 | `name` | Overrides the function name as the agent's name |
 
@@ -146,7 +147,9 @@ diagnostics:
 - a `model` that no `[models]` entry names drops the agent, because it could not run. An empty
   `[models]` registry accepts any model (see [providers](providers.md));
 - a `reasoning_effort` that is not a non-empty string drops the agent
-  (`subagent_reasoning_effort_invalid`). Any string is accepted unchecked.
+  (`subagent_reasoning_effort_invalid`). Any string is accepted unchecked;
+- a `max_output_tokens` that is not a positive integer drops the agent
+  (`subagent_max_output_tokens_invalid`).
 
 ## Binding
 

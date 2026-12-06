@@ -239,6 +239,7 @@ def encode_body(
     tools: list[dict[str, Any]] | None,
     system: str | None,
     stream_usage: bool,
+    max_output_tokens: int | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Build the whole request body. Free of any client, so a test can call it."""
@@ -253,6 +254,11 @@ def encode_body(
         "stream": True,
         **kwargs,
     }
+    if max_output_tokens is not None:
+        # OpenAI deprecated `max_tokens` for `max_completion_tokens`, but Ollama
+        # and LM Studio read only `max_tokens`, and OpenAI itself goes through
+        # the Responses adapter.
+        body["max_tokens"] = max_output_tokens
     if stream_usage:
         body.setdefault("stream_options", {"include_usage": True})
     if tools:
@@ -351,8 +357,13 @@ class OpenAIProvider:
         if choice.finish_reason:
             stop = _FINISH_REASON_TO_STOP_REASON.get(choice.finish_reason, "stop")
 
+        # Not part of the chat-completions schema: ollama sends `reasoning`,
+        # vLLM and others `reasoning_content`.
+        reasoning = getattr(delta, "reasoning", None) or getattr(delta, "reasoning_content", None)
+
         return Delta(
             text=delta.content or "",
+            reasoning=reasoning if isinstance(reasoning, str) else "",
             tool_calls=tuple(fragments),
             stop_reason=stop,
             usage=usage,

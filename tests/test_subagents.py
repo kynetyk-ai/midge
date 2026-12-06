@@ -198,6 +198,18 @@ async def test_a_childs_reasoning_effort_is_sent_and_never_inherited() -> None:
     assert "reasoning_effort" not in captured[0]
 
 
+async def test_a_childs_max_output_tokens_is_sent() -> None:
+    registry, client = _bound(_explorer(max_output_tokens=64), turns=[_says("ok")])
+    captured = install(client, [_says("ok")])
+    await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
+    assert captured[0]["max_tokens"] == 64
+
+    registry, client = _bound(_explorer(), turns=[_says("ok")])
+    captured = install(client, [_says("ok")])
+    await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
+    assert "max_tokens" not in captured[0]
+
+
 async def test_child_registry_is_exactly_the_allowlist() -> None:
     registry, client = _bound(_explorer(), turns=[_says("ok")])
     captured = install(client, [_says("ok")])
@@ -481,6 +493,16 @@ def test_any_reasoning_effort_text_is_accepted_unchecked() -> None:
 
     assert subagent_validate(registry) == []
     assert "spawn_explore" in registry
+
+
+@pytest.mark.parametrize("cap", [0, -1, True, "64", 1.5])
+def test_a_max_output_tokens_that_is_not_a_positive_int_drops_the_agent(cap: Any) -> None:
+    registry = ToolRegistry([read, _explorer(max_output_tokens=cap)])
+
+    diagnostics = subagent_validate(registry)
+
+    assert [d.event for d in diagnostics] == ["subagent_max_output_tokens_invalid"]
+    assert "spawn_explore" not in registry
 
 
 # ---- the child's activity reaches the wire, correlated (#51) ----

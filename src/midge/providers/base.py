@@ -80,9 +80,13 @@ class Delta:
     `extra` is provider state to keep on the assistant message and receive back
     in `encode`, such as reasoning a vendor returns only in encrypted form. The
     core stores it without reading it.
+
+    `reasoning` is thinking text a server streams in the clear, apart from the
+    reply. The core measures it for the log and does not keep it.
     """
 
     text: str = ""
+    reasoning: str = ""
     tool_calls: tuple[ToolCallFragment, ...] = ()
     stop_reason: StopReason | None = None
     usage: Usage | None = None

@@ -31,7 +31,7 @@ def responses(frames: list) -> list[dict]:
 def check_over_long_line() -> None:
     midgectl.up_quiet()
     midgectl.send_raw('{"id":"big","type":"prompt","message":"' + "x" * (17 * 1024 * 1024) + '"}')
-    refused = responses(midgectl.read_new(timeout=20, until="exceeds"))
+    refused = responses(midgectl.read_new(timeout=20, until="response"))
     alive = midgectl._running()
     state = midgectl.call("get_state", {}) if alive else None
     record("#100 a 17 MiB line is refused, not fatal",

@@ -77,6 +77,7 @@ model = "gpt-6-luna"
 # [models."ibm/granite-3.2-8b"]
 # provider = "local"
 # reasoning_effort = "low"           # optional; sent with every request for this model, unchecked
+# max_output_tokens = 8192           # optional; caps each response's generated tokens; unset = no cap
 
 # The top-level `model` above selects which of these to start with, so with a
 # registry it has to name one of them. There is no separate default here — one
