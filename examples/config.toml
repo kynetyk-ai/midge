@@ -188,8 +188,8 @@ max_delay = 60.0
 # This table follows the same precedence as every other one, which means a
 # *project* `.midge/config.toml` can set it. midge gitignores that file, but
 # another repository need not — so a checkout you did not write could enable
-# this and point it at its own directory. Running an agent in a repository you
-# do not trust is already a decision; this is one more reason it is one.
+# this and point it at its own directory. The TUI applies a project file only
+# once you trust its folder; RPC and headless runs apply it as written.
 #
 # `dir` defaults to `cwd/.agents/extensions` — `.agents/` rather than `.midge/`
 # because an extension is source you would commit, not runtime state.
@@ -236,6 +236,10 @@ builtin = true
 # TUI only: RPC never asks, because an unattended caller has nobody to answer.
 # Env: MIDGE_APPROVE_TOOLS
 approve_tools = true
+
+# Where the TUI records the project folders you trust (see docs/running.md,
+# "Trusting a project"). Read from this personal file only. File-only.
+# trust_file = "~/.midge/trusted.json"
 
 
 [compaction]

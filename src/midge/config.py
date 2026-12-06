@@ -173,6 +173,9 @@ class TuiConfig:
     """
 
     approve_tools: bool = True
+    # Where trusted project folders are recorded. None means
+    # `~/.midge/trusted.json`, resolved where it is used.
+    trust_file: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,12 +262,23 @@ class Config:
     models: Mapping[str, str] = dataclass_field(default_factory=dict)
     # Only for models in `models`; a model with no options is absent.
     model_options: Mapping[str, ModelOptions] = dataclass_field(default_factory=dict)
+    # The project config `trust_project=False` skipped. Not a setting.
+    skipped_project: Path | None = None
 
     @classmethod
     def load(
-        cls, *, cwd: Path | None = None, home: Path | None = None
+        cls, *, cwd: Path | None = None, home: Path | None = None, trust_project: bool = True
     ) -> tuple[Config, list[Diagnostic]]:
-        merged, diagnostics = _read(config_paths(cwd=cwd, home=home))
+        """`trust_project=False` ignores the project file entirely; the TUI
+        passes it until the person trusts the project folder."""
+        paths = config_paths(cwd=cwd, home=home)
+        # In the home directory the project file is the personal one, which is always trusted.
+        untrusted = (
+            not trust_project and paths[0].is_file() and paths[0].resolve() != paths[1].resolve()
+        )
+        merged, diagnostics = _read(paths[1:] if untrusted else paths)
+        if untrusted:
+            diagnostics.append(Diagnostic("config_project_untrusted", {"path": paths[0]}))
         src = _Source(merged, diagnostics)
         models, model_options = _models(src)
         config = cls(
@@ -330,10 +344,12 @@ class Config:
                 approve_tools=src.flag(
                     "tui", "approve_tools", "MIDGE_APPROVE_TOOLS", default=True
                 ),
+                trust_file=src.path("tui", "trust_file"),
             ),
             providers=_providers(src),
             models=models,
             model_options=model_options,
+            skipped_project=paths[0] if untrusted else None,
         )
         diagnostics.extend(src.unrecognized())
         if config.providers and (config.provider or config.base_url):

@@ -73,6 +73,9 @@ def check_tui_cleanup(image: str) -> None:
     marker.unlink(missing_ok=True)
     midgectl.IMAGE = image
     midgectl.main(["tui-up", "--", "--extension-dir", "/opt/e2e/lifecycle"])
+    # The harness writes /work/.midge/config.toml, so the TUI first asks to trust /work.
+    midgectl.main(["tui-screen", "--until", "Trust /work", "--timeout", "30"])
+    midgectl.main(["tui-keys", "y"])
     time.sleep(6)
     midgectl.main(["tui-keys", "C-d"])
     deadline = time.monotonic() + 20

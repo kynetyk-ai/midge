@@ -26,3 +26,18 @@ def _isolated_session_dir(
     root = tmp_path_factory.mktemp("sessions")
     monkeypatch.setattr(persistence, "default_session_dir", lambda: root)
     yield root
+
+
+@pytest.fixture(autouse=True)
+def _no_trust_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real trust prompt would block the suite on a Textual app nobody answers.
+    A test that reaches it fails instead, unless it replaces `prompt` itself."""
+    try:
+        from midge.tui import trust
+    except ImportError:
+        return
+
+    def refuse(folder: object) -> bool:
+        raise AssertionError(f"unexpected trust prompt: {folder}")
+
+    monkeypatch.setattr(trust, "prompt", refuse)
