@@ -251,6 +251,7 @@ async def _stdout_writer(
 
         return write_blocking, lambda: None
 
+    _logger.debug("rpc_writer mode=pipe")
     writer = asyncio.StreamWriter(transport, protocol, None, loop)
 
     async def write(data: bytes) -> None:

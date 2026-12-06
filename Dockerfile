@@ -32,7 +32,7 @@ FROM python:3.13-slim
 # a `FROM midge` image for a project's own toolchain (compilers, node, ...).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      git ca-certificates curl ripgrep jq less procps make openssh-client \
+      git ca-certificates curl ripgrep jq less procps make openssh-client tini \
  && rm -rf /var/lib/apt/lists/* \
  # The mounted project is owned by the host user, which git otherwise refuses.
  && git config --system --add safe.directory '*'
@@ -52,4 +52,6 @@ ENV PATH=/opt/midge/.venv/bin:$PATH \
 
 USER midge
 WORKDIR /workspace
-ENTRYPOINT ["midge"]
+# tini is PID 1 so processes the agent backgrounds and abandons are reaped
+# rather than left as zombies; it forwards SIGTERM and SIGHUP to midge.
+ENTRYPOINT ["tini", "--", "midge"]

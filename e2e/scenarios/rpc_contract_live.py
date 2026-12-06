@@ -61,7 +61,10 @@ def main() -> int:
         "message": "Read README.md, then use bash to run exactly: sleep 4 && echo slept. "
                    "Then answer in one sentence.",
     }))
-    frames += midgectl.read_new(timeout=90, until='"name": "bash"')
+    frames += midgectl.read_new(
+        timeout=90,
+        until=lambda f: f.get("type") == "tool_execution_start" and f.get("name") == "bash",
+    )
     midgectl.send_raw(json.dumps({"id": "s1", "type": "steer",
                                   "message": "Also say the word 'steered' in your answer."}))
     frames += midgectl.read_new(timeout=120, until="agent_settled")
