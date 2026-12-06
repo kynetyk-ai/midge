@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import midgectl
 
 BATCH = 500
-MAX_BATCHES = 40
+MAX_BATCHES = 100
 PIPE_FULL = 60_000
 
 # Run inside the container as root: bytes waiting in the pipe on midge's stdout.

@@ -3,8 +3,7 @@
 #   docker build -f e2e/Dockerfile -t midge-test .
 #   docker run -d --name midge --env-file .env midge-test
 #
-# Both entrypoints run midge under `tini`, so an orphaned process is reaped;
-# `procps` gives scenarios `ps` to check that.
+# Both entrypoints run midge under `tini`, so an orphaned process is reaped.
 #
 # `git` is not incidental: the workspace is a git repository so the
 # `commit-message` skill has real staged changes to describe, and `bash` has a
@@ -12,7 +11,7 @@
 FROM python:3.13-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates procps tini \
+ && apt-get install -y --no-install-recommends git ca-certificates tini \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/midge

@@ -102,7 +102,7 @@ python3 e2e/scenarios/rpc_pipe_transport.py      # its own container, midge-e2e-
 
 Both entrypoints run midge under `tini`, which reaps processes the `bash` tool
 backgrounds and abandons and forwards `docker stop`'s SIGTERM to midge.
-`scenarios/orphan_reaping.py` has the model orphan a process and checks `ps` for
+`scenarios/orphan_reaping.py` has the model orphan a process and checks `/proc` for
 zombies afterwards. A scenario that passes `--entrypoint midge` bypasses tini.
 
 ## What is inside
