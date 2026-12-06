@@ -185,13 +185,16 @@ async def amain(
         provider=config.provider,
         max_attempts=config.retry.max_attempts,
         retry_base_delay=config.retry.base_delay,
+        cache_retention=config.cache_retention,
     )
+    session_id = session.path.stem if session is not None else None
     bind_subagents(
         registry,
         client=client,
         model=model,
         hooks=hooks,
         session=session,
+        session_id=session_id,
         repeat_limit=config.agent.repeat_limit,
     )
     agent = Agent(
@@ -201,6 +204,7 @@ async def amain(
         system_prompt=full_prompt,
         hooks=hooks,
         repeat_limit=config.agent.repeat_limit,
+        session_id=session_id,
     )
     if session is not None:
         agent.history = list(session.messages)

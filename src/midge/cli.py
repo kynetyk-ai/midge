@@ -435,6 +435,7 @@ def main(argv: list[str] | None = None) -> None:
         retry_base_delay=config.retry.base_delay,
         retry_max_delay=config.retry.max_delay,
         registry=model_registry,
+        cache_retention=config.cache_retention,
     )
     # A missing key is otherwise a 401 on the first prompt. Logged for RPC,
     # and shown on screen in the TUI, where nobody is reading the log.

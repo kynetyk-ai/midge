@@ -115,6 +115,33 @@ def test_no_reasoning_block_is_sent_by_default() -> None:
     assert "reasoning" not in _body([UserMessage(content="hi")])
 
 
+def test_the_session_id_is_sent_as_the_prompt_cache_key() -> None:
+    body = _provider().encode(messages=[], model="m", tools=None, system=None, session_id="s1")
+    assert body["prompt_cache_key"] == "s1"
+    assert "prompt_cache_retention" not in body
+
+
+def test_retention_is_sent_when_configured() -> None:
+    body = _provider().encode(
+        messages=[], model="m", tools=None, system=None, cache_retention="24h"
+    )
+    assert body["prompt_cache_retention"] == "24h"
+    assert "prompt_cache_key" not in body
+
+
+def test_the_cache_key_is_sent_whatever_the_base_url() -> None:
+    provider = OpenAIResponsesProvider(api_key="test", base_url="https://proxy.example/v1")
+    body = provider.encode(messages=[], model="m", tools=None, system=None, session_id="s1")
+    assert body["prompt_cache_key"] == "s1"
+
+
+def test_a_long_session_id_is_cut_to_64() -> None:
+    body = _provider().encode(
+        messages=[], model="m", tools=None, system=None, session_id="s" * 100
+    )
+    assert len(body["prompt_cache_key"]) == 64
+
+
 def test_max_output_tokens_is_a_top_level_field() -> None:
     assert _body([UserMessage(content="hi")], max_output_tokens=64)["max_output_tokens"] == 64
 

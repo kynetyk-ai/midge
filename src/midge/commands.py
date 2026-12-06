@@ -43,6 +43,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -242,6 +243,8 @@ class Controls:
         discovered_tools: ToolRegistry | None = None,
     ) -> None:
         self.agent = agent
+        # Names the conversation to the provider when no transcript does.
+        self._run_id = uuid.uuid4().hex
         # `client` and `model` come off the agent; `session` is what the
         # persistence commands need and cannot reach otherwise.
         self.session = session
@@ -287,6 +290,17 @@ class Controls:
         self._turn_mark = 0
         self._turn_written = 0
         self._compacted_after: AssistantMessage | None = None
+
+    @property
+    def session(self) -> Session | None:
+        return self._session
+
+    @session.setter
+    def session(self, session: Session | None) -> None:
+        self._session = session
+        # The transcript's name is the conversation's identity, so a resumed
+        # session asks the provider for the same prompt cache it used before.
+        self.agent.session_id = session.path.stem if session is not None else self._run_id
 
     # --- what the front-ends read to render themselves --------------------
 
@@ -463,6 +477,7 @@ class Controls:
             model=model if model is not None else self.agent.model,
             hooks=self.agent.hooks,
             session=self.session,
+            session_id=self.agent.session_id,
             subagents=self.subagents,
             on_event=self.on_subagent_event,
             repeat_limit=self.agent.repeat_limit,

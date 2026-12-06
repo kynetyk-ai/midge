@@ -232,6 +232,9 @@ class Config:
     base_url: str | None = None
     # None means "whatever the provider declares"; True/False overrides it.
     include_usage: bool | None = None
+    # How long a vendor keeps a prompt cache. None sends nothing, leaving the
+    # vendor's default. Passed through unchecked, like a model id.
+    cache_retention: str | None = None
     # The profile to start under, by name. Discovery supplies the set; this
     # names one of them. `--profile` outranks it.
     default_profile: str | None = None
@@ -284,6 +287,7 @@ class Config:
             provider=src.text("provider", "name", "MIDGE_PROVIDER"),
             base_url=src.text("provider", "base_url", "OPENAI_BASE_URL"),
             include_usage=src.flag("provider", "include_usage", "MIDGE_INCLUDE_USAGE"),
+            cache_retention=src.text("cache", "retention", "MIDGE_CACHE_RETENTION"),
             default_profile=src.text("profiles", "default", "MIDGE_PROFILE"),
             resume_fallback=src.choice(
                 "profiles", "resume_fallback", ("fork", "continue"), default="fork"
