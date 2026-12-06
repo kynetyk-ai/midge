@@ -42,6 +42,7 @@ class _Asker:
 def test_by_default_the_project_file_applies(tmp_path: Path) -> None:
     cwd, home = _dirs(tmp_path)
     config, diagnostics = Config.load(cwd=cwd, home=home)
+    assert config.skipped_project is None
     assert config.extensions.enabled is True
     assert config.tui.approve_tools is False
     assert diagnostics == []
@@ -51,6 +52,7 @@ def test_an_untrusted_project_file_is_ignored_entirely(tmp_path: Path) -> None:
     cwd, home = _dirs(tmp_path)
     (home / ".midge" / "config.toml").write_text('[log]\nlevel = "INFO"\n')
     config, diagnostics = Config.load(cwd=cwd, home=home, trust_project=False)
+    assert config.skipped_project == cwd / ".midge" / "config.toml"
     assert config.model != "project-model"
     assert config.model_source == ""
     assert dict(config.models) == {} and dict(config.providers) == {}
@@ -64,6 +66,7 @@ def test_in_the_home_directory_the_personal_file_is_not_skipped(tmp_path: Path) 
     home = tmp_path / "home"
     (home / ".midge").mkdir(parents=True)
     (home / ".midge" / "config.toml").write_text("[extensions]\nenabled = true\n")
+    assert Config.load(cwd=home, home=home, trust_project=False)[0].skipped_project is None
     asker = _Asker(False)
     config, diagnostics, notices = load_trusted_config(cwd=home, home=home, ask=asker)
     assert asker.asked == []
@@ -74,6 +77,7 @@ def test_in_the_home_directory_the_personal_file_is_not_skipped(tmp_path: Path) 
 def test_no_project_file_means_no_question(tmp_path: Path) -> None:
     cwd, home = tmp_path / "project", tmp_path / "home"
     cwd.mkdir()
+    assert Config.load(cwd=cwd, home=home, trust_project=False)[0].skipped_project is None
     asker = _Asker(False)
     _, diagnostics, notices = load_trusted_config(cwd=cwd, home=home, ask=asker)
     assert asker.asked == []
@@ -95,6 +99,7 @@ def test_declining_ignores_the_file_and_says_so(tmp_path: Path) -> None:
 def test_trusting_applies_the_file_and_is_remembered(tmp_path: Path) -> None:
     cwd, home = _dirs(tmp_path)
     config, diagnostics, notices = load_trusted_config(cwd=cwd, home=home, ask=_Asker(True))
+    assert config.skipped_project is None
     assert config.extensions.enabled is True
     assert config.model == "project-model"
     assert diagnostics == [] and notices == []

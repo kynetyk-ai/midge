@@ -17,7 +17,7 @@ from textual.binding import Binding, BindingType
 from textual.containers import Vertical
 from textual.widgets import Static
 
-from midge.config import Config, Diagnostic, config_paths
+from midge.config import Config, Diagnostic
 
 _EXPLANATION = (
     "Its .midge/config.toml can load extensions (Python that runs at startup), "
@@ -77,9 +77,9 @@ def load_trusted_config(
     the personal config and a project cannot choose it.
     """
     config, diagnostics = Config.load(cwd=cwd, home=home, trust_project=False)
-    if not any(d.event == "config_project_untrusted" for d in diagnostics):
+    project = config.skipped_project
+    if project is None:
         return config, diagnostics, []
-    project = config_paths(cwd=cwd, home=home)[0]
     folder = project.parent.parent.resolve()
     store = config.tui.trust_file or (home or Path.home()) / ".midge" / "trusted.json"
     trusted, problems = _read_store(store)

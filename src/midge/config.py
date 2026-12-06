@@ -256,6 +256,8 @@ class Config:
     models: Mapping[str, str] = dataclass_field(default_factory=dict)
     # Only for models in `models`; a model with no options is absent.
     model_options: Mapping[str, ModelOptions] = dataclass_field(default_factory=dict)
+    # The project config `trust_project=False` skipped. Not a setting.
+    skipped_project: Path | None = None
 
     @classmethod
     def load(
@@ -340,6 +342,7 @@ class Config:
             providers=_providers(src),
             models=models,
             model_options=model_options,
+            skipped_project=paths[0] if untrusted else None,
         )
         diagnostics.extend(src.unrecognized())
         if config.providers and (config.provider or config.base_url):
