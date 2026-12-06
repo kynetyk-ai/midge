@@ -130,6 +130,7 @@ class Client:
         provider: str | providers.Provider | None = None,
         capabilities: providers.Capabilities | None = None,
         registry: providers.ModelRegistry | None = None,
+        cache_retention: str | None = None,
     ) -> None:
         if isinstance(provider, str) or provider is None:
             name = providers.resolve(provider=provider, base_url=base_url)
@@ -148,6 +149,7 @@ class Client:
         self._max_attempts = max(1, max_attempts)
         self._retry_base_delay = retry_base_delay
         self._retry_max_delay = retry_max_delay
+        self.cache_retention = cache_retention
 
     async def _hold_off(self, provider: providers.Provider, model: str) -> None:
         """Wait out a limit another request already discovered.
@@ -181,6 +183,7 @@ class Client:
         model: str,
         tools: list[dict[str, Any]] | None = None,
         system: str | None = None,
+        session_id: str | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[StreamEvent]:
         partial = AssistantMessage(model=model)
@@ -218,6 +221,8 @@ class Client:
             model=model,
             tools=tools,
             system=system,
+            session_id=session_id,
+            cache_retention=self.cache_retention,
             **kwargs,
         )
 

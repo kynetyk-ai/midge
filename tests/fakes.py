@@ -83,6 +83,9 @@ class FakeProvider:
         self.limiter: RateLimiter | None = None
         # Every body midge produced, in order. Tests assert on these.
         self.bodies: list[dict[str, Any]] = []
+        # The `session_id` and `cache_retention` each request was encoded with.
+        self.session_ids: list[str | None] = []
+        self.retentions: list[str | None] = []
         # How many times a request was opened — what a retry test counts.
         self.attempts = 0
         self._turns: list[list[Any]] = list(turns or [])
@@ -95,8 +98,12 @@ class FakeProvider:
         model: str,
         tools: list[dict[str, Any]] | None,
         system: str | None,
+        session_id: str | None = None,
+        cache_retention: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
+        self.session_ids.append(session_id)
+        self.retentions.append(cache_retention)
         body = encode_body(
             messages=messages,
             model=model,

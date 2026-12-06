@@ -32,6 +32,7 @@ _VARS = (
     "MIDGE_MODEL",
     "MIDGE_PROVIDER",
     "MIDGE_INCLUDE_USAGE",
+    "MIDGE_CACHE_RETENTION",
     "MIDGE_LOG_LEVEL",
     "MIDGE_LOG_LEVEL_OPENAI",
     "MIDGE_LOG_FILE",
@@ -338,6 +339,19 @@ def test_include_usage_is_none_when_nobody_says(tmp_path: Path) -> None:
     # None is not False: it means "whatever the provider declares", which is how
     # the capability stays the default rather than being overridden by absence.
     assert _load(tmp_path).include_usage is None
+
+
+def test_cache_retention_is_unset_by_default(tmp_path: Path) -> None:
+    assert _load(tmp_path).cache_retention is None
+
+
+def test_cache_retention_comes_from_the_file_and_the_env_outranks_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = '[cache]\nretention = "24h"\n'
+    assert _load(tmp_path, project=body).cache_retention == "24h"
+    monkeypatch.setenv("MIDGE_CACHE_RETENTION", "in_memory")
+    assert _load(tmp_path, project=body).cache_retention == "in_memory"
 
 
 # --- the registry tables --------------------------------------------------

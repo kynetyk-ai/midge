@@ -30,7 +30,15 @@ from midge.subagents import (
 )
 from midge.subagents import validate as subagent_validate
 from midge.tools import Tool, ToolRegistry, tool
-from tests.fakes import FakeProvider, ScriptedProvider, finish, install, say, tcall
+from tests.fakes import (
+    FakeProvider,
+    ScriptedProvider,
+    finish,
+    install,
+    install_provider,
+    say,
+    tcall,
+)
 
 PROMPT = "You are a test explorer."
 
@@ -196,6 +204,41 @@ async def test_a_childs_reasoning_effort_is_sent_and_never_inherited() -> None:
     captured = install(client, [_says("ok")])
     await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
     assert "reasoning_effort" not in captured[0]
+
+
+async def test_a_child_gets_its_own_session_id_derived_from_its_parents() -> None:
+    registry, client = _bound(_explorer(), turns=[], session_id="parent")
+    provider = install_provider(client, [_says("ok"), _says("ok")])
+    await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
+    await registry.invoke("spawn_explore", {"question": "q"}, call_id="c2")
+    assert provider.session_ids == ["parent/c1", "parent/c2"]
+
+
+async def test_a_grandchild_derives_from_the_child() -> None:
+    inner = _explorer(name="inner")
+    outer = _explorer(name="outer", tools=("read", "spawn_inner"))
+    registry, client = _bound(outer, turns=[], extra=[inner], session_id="parent")
+    provider = install_provider(
+        client,
+        [
+            [
+                tcall(id="c2", name="spawn_inner"),
+                tcall(args='{"question": "q"}'),
+                finish("tool_use"),
+            ],
+            _says("inner done"),
+            _says("outer done"),
+        ],
+    )
+    await registry.invoke("spawn_outer", {"question": "q"}, call_id="c1")
+    assert provider.session_ids == ["parent/c1", "parent/c1/c2", "parent/c1"]
+
+
+async def test_no_parent_session_id_means_none_for_the_child() -> None:
+    registry, client = _bound(_explorer(), turns=[])
+    provider = install_provider(client, [_says("ok")])
+    await registry.invoke("spawn_explore", {"question": "q"}, call_id="c1")
+    assert provider.session_ids == [None]
 
 
 async def test_a_childs_max_output_tokens_is_sent() -> None:

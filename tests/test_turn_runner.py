@@ -20,7 +20,15 @@ from midge.compaction import count_tokens
 from midge.messages import AssistantMessage, Message, TextContent, UserMessage
 from midge.persistence import Session, read_transcript
 from midge.tools import ToolRegistry, tool
-from tests.fakes import ScriptedProvider, finish, install, install_gated, say, tcall
+from tests.fakes import (
+    ScriptedProvider,
+    fake_client,
+    finish,
+    install,
+    install_gated,
+    say,
+    tcall,
+)
 
 # Small enough that everything but the last exchange is summarized.
 _KEEP_ONE_TURN = 120
@@ -304,3 +312,36 @@ async def test_abandoning_a_turn_after_a_mid_turn_compaction_leaves_a_replayable
     assert controls.session is not None
     controls.session.close()
     assert _without_timestamps(Session.load(path).messages) == _without_timestamps(controls.agent.history)
+
+
+# --- the session id the provider sees --------------------------------------
+
+
+async def test_a_turn_names_the_session_and_retention_to_the_provider(tmp_path: Path) -> None:
+    client, provider = fake_client([[say("hi"), finish()]], cache_retention="24h")
+    controls, _ = _controls(tmp_path, client)
+
+    await _drain(controls, "ping")
+    assert controls.session is not None
+    controls.session.close()
+
+    assert provider.session_ids == ["t"]
+    assert provider.retentions == ["24h"]
+
+
+def test_switching_session_changes_the_session_id(tmp_path: Path) -> None:
+    controls, _ = _controls(tmp_path, Client())
+    assert controls.agent.session_id == "t"
+
+    controls.new_session(tmp_path / "other.jsonl")
+    assert controls.agent.session_id == "other"
+    assert controls.session is not None
+    controls.session.close()
+
+
+def test_without_a_transcript_the_session_id_is_fixed_for_the_run() -> None:
+    controls = Controls(Agent(client=Client(), model="m"))
+    first = controls.agent.session_id
+    assert first
+    controls.session = None
+    assert controls.agent.session_id == first

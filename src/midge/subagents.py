@@ -46,6 +46,7 @@ import inspect
 import logging
 import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
@@ -102,6 +103,9 @@ class SubagentRuntime:
     # the file, and a second one would append past its position so the parent's
     # next write overwrites the record.
     session: Session | None = None
+    # The parent conversation's `Agent.session_id`. Each child derives its own
+    # from it, because a child's prompt prefix shares nothing with its parent's.
+    session_id: str | None = None
     # For the logs. It bounds nothing — `ancestors` does.
     depth: int = 0
     # The agents running above this one. A child gets no `spawn_*` tool for any
@@ -259,6 +263,7 @@ def bind_subagents(
     model: str,
     hooks: Hooks | None = None,
     session: Session | None = None,
+    session_id: str | None = None,
     subagents: SubagentConfig | None = None,
     on_event: SubagentEvent | None = None,
     repeat_limit: int = 0,
@@ -278,6 +283,7 @@ def bind_subagents(
         limit=asyncio.Semaphore(max(1, limits.max_concurrent)),
         hooks=hooks,
         session=session,
+        session_id=session_id,
         depth=0,
         timeout=limits.timeout,
         max_timeout=limits.max_timeout,
@@ -407,8 +413,17 @@ def _reads_only(spec: SubagentSpec, registry: ToolRegistry, seen: frozenset[str]
     return True
 
 
+def _child_session_id(runtime: SubagentRuntime, call_id: str | None) -> str | None:
+    if runtime.session_id is None:
+        return None
+    return f"{runtime.session_id}/{call_id or uuid.uuid4().hex[:12]}"
+
+
 def _child_registry(
-    spec: SubagentSpec, runtime: SubagentRuntime, call_id: str | None = None
+    spec: SubagentSpec,
+    runtime: SubagentRuntime,
+    call_id: str | None = None,
+    session_id: str | None = None,
 ) -> ToolRegistry:
     child_runtime = replace(
         runtime,
@@ -417,6 +432,7 @@ def _child_registry(
         # A grandchild's `parent_id` is this call, which is what makes the
         # envelope a chain rather than a flat pair.
         agent_id=call_id if call_id is not None else runtime.agent_id,
+        session_id=session_id,
     )
     allowed = ToolRegistry()
     for t in runtime.registry:
@@ -484,10 +500,12 @@ async def _run(
     # ceiling. Without the clamp, offering the caller a timeout would be
     # offering them none.
     budget = min(asked_timeout or spec.timeout or runtime.timeout, runtime.max_timeout)
+    session_id = _child_session_id(runtime, call_id)
     child = Agent(
         client=runtime.client,
         model=spec.model or runtime.model,
-        tools=_child_registry(spec, runtime, call_id),
+        tools=_child_registry(spec, runtime, call_id, session_id),
+        session_id=session_id,
         system_prompt=spec.prompt,
         reasoning_effort=spec.reasoning_effort,
         max_output_tokens=spec.max_output_tokens,
