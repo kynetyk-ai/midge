@@ -115,6 +115,7 @@ def encode_body(
     tools: list[dict[str, Any]] | None,
     system: str | None,
     reasoning_effort: str | None = None,
+    max_output_tokens: int | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
@@ -127,6 +128,8 @@ def encode_body(
     }
     if system:
         body["instructions"] = system
+    if max_output_tokens is not None:
+        body["max_output_tokens"] = max_output_tokens
     if reasoning_effort is not None:
         # Chat completions takes a flat `reasoning_effort`; Responses nests it.
         body["reasoning"] = {"effort": reasoning_effort}

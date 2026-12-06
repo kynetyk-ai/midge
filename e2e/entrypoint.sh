@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run midge as PID 1 with a control channel the host can write to repeatedly.
+# Run midge under tini with a control channel the host can write to repeatedly.
 #
 # `serve_stdio` shuts down on stdin EOF, and every `docker exec` is a separate
 # process — so a per-command writer closing the FIFO would kill the server after
@@ -8,14 +8,20 @@
 #
 # stdout goes to a *file* rather than a second FIFO, so the driver can read from
 # a byte offset and never lose frames between calls.
+#
+# MIDGE_E2E_TRANSPORT=pipe skips both and leaves midge on the caller's
+# `docker run -i` stdio, the transport a real client uses.
 set -eu
 
 RUN=/run/midge
+TRANSPORT="${MIDGE_E2E_TRANSPORT:-fifo}"
 mkdir -p "$RUN/sessions" /work
 
-rm -f "$RUN/in"
-mkfifo "$RUN/in"
-sleep infinity > "$RUN/in" &
+if [ "$TRANSPORT" = fifo ]; then
+    rm -f "$RUN/in"
+    mkfifo "$RUN/in"
+    sleep infinity > "$RUN/in" &
+fi
 
 # A fresh copy of the workspace on every container start, which is what makes
 # `reset` mean something.
@@ -31,6 +37,9 @@ if [ ! -d .git ]; then
     git commit -qm "toybox: initial commit"
 fi
 
-# `exec` so midge is PID 1 and `docker stop` reaches the SIGTERM/SIGHUP handlers
-# `serve_stdio` installs.
-exec midge --rpc "$@" < "$RUN/in" >> "$RUN/out" 2>> "$RUN/err"
+# tini becomes PID 1, reaps orphaned processes, and forwards `docker stop`'s
+# SIGTERM to the SIGTERM/SIGHUP handlers `serve_stdio` installs.
+if [ "$TRANSPORT" = pipe ]; then
+    exec tini -- midge --rpc "$@" 2>> "$RUN/err"
+fi
+exec tini -- midge --rpc "$@" < "$RUN/in" >> "$RUN/out" 2>> "$RUN/err"

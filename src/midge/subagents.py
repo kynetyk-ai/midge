@@ -83,8 +83,9 @@ class SubagentSpec:
     prompt: str
     tools: tuple[str, ...] = ()
     model: str = ""
-    # Not inherited from the parent: None leaves the child's model default.
+    # Neither is inherited from the parent: None leaves the child's model default.
     reasoning_effort: str | None = None
+    max_output_tokens: int | None = None
     # None means "whatever `[subagents] timeout` says". A concrete default here
     # would make the config key unreachable, the same trap an argparse
     # `default=` sets.
@@ -221,6 +222,7 @@ def subagent(
     tools: tuple[str, ...] = (),
     model: str = "",
     reasoning_effort: str | None = None,
+    max_output_tokens: int | None = None,
     timeout: float | None = None,
     name: str | None = None,
 ) -> Callable[[ToolFn], SubagentTool]:
@@ -246,6 +248,7 @@ def subagent(
                 tools=tuple(tools),
                 model=model,
                 reasoning_effort=reasoning_effort,
+                max_output_tokens=max_output_tokens,
                 timeout=timeout,
             ),
         )
@@ -344,6 +347,16 @@ def validate(
                 Diagnostic(
                     "subagent_reasoning_effort_invalid",
                     {"agent": spec.name, "value": repr(effort)},
+                )
+            )
+            continue
+        cap = spec.max_output_tokens
+        if cap is not None and not (type(cap) is int and cap > 0):
+            registry.remove(name)
+            diagnostics.append(
+                Diagnostic(
+                    "subagent_max_output_tokens_invalid",
+                    {"agent": spec.name, "value": repr(cap)},
                 )
             )
             continue
@@ -495,6 +508,7 @@ async def _run(
         session_id=session_id,
         system_prompt=spec.prompt,
         reasoning_effort=spec.reasoning_effort,
+        max_output_tokens=spec.max_output_tokens,
         # Tool policy is inherited so a blocked call stays blocked when it is
         # delegated; everything else is dropped. See `INHERITED_EVENTS`.
         hooks=_ChildHooks(runtime.hooks) if runtime.hooks is not None else None,

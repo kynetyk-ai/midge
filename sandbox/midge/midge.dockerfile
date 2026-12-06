@@ -10,7 +10,7 @@ USER root
 
 # Compilers and headers for Python packages that build from source.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential pkg-config \
+ && apt-get install -y --no-install-recommends build-essential pkg-config tini \
  && rm -rf /var/lib/apt/lists/*
 
 # HTTPS from the sandbox goes through a TLS-inspecting proxy whose CA the
@@ -77,5 +77,7 @@ COPY skills/sandbox-env /usr/share/midge-kit/skills/sandbox-env
 USER agent
 ENV COLORTERM=truecolor
 WORKDIR /home/agent/workspace
-ENTRYPOINT ["midge"]
+# The sandbox starts the entrypoint under bash, so tini is not PID 1 here;
+# `-s` registers it as a subreaper so it still reaps what the agent orphans.
+ENTRYPOINT ["tini", "-s", "--", "midge"]
 CMD []

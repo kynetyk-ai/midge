@@ -717,12 +717,17 @@ class RpcServer:
     async def _pump(self) -> None:
         """Single writer. Being the only one is what keeps frames whole."""
         assert self._write is not None, "_pump started outside serve()"
+        client_gone = False
         while True:
             line, streamed = await self._outbox.get()
             try:
-                await self._write(line)
+                if not client_gone:
+                    await self._write(line)
             except Exception:
-                _logger.exception("rpc_write_failed")
+                # A failed write means the reader has gone, and every later frame
+                # would fail the same way until stdin closes.
+                _logger.exception("rpc_write_failed later_frames=dropped")
+                client_gone = True
             finally:
                 if streamed:
                     self._event_slots.release()

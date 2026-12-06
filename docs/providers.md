@@ -20,7 +20,9 @@ A provider owns what is specific to a vendor. The contract is the `Provider` pro
 
 `Client` owns everything that is the same for every vendor: the streaming state machine, the retry loop, the wait ceilings and the sleeping. A provider answers how long and whether; it never sleeps, logs a retry, or caps a wait.
 
-`Delta` is the boundary between the two. It carries a text fragment, tool-call fragments (grouped by `index`), a `stop_reason`, `usage`, and `extra`. `extra` is provider state the client copies onto `AssistantMessage.extra` and the provider receives back in `encode` on later requests.
+`Delta` is the boundary between the two. It carries a text fragment, a `reasoning` fragment, tool-call fragments (grouped by `index`), a `stop_reason`, `usage`, and `extra`. `extra` is provider state the client copies onto `AssistantMessage.extra` and the provider receives back in `encode` on later requests. `reasoning` is thinking text a server streams in the clear; the client counts its characters for the log and discards it, so it reaches neither the stream events nor history.
+
+After each response the client logs `provider_response` at DEBUG with `reasoning_chars`. A response with no text or tool call but with output tokens or reasoning is logged at INFO as `provider_response_no_visible_content` (with `stop`, `output` and `reasoning_chars`), and the agent loop logs `turn_ended_empty` at INFO when a turn ends on a reply with no text or tool call. Without these, a thinking model that never reaches an answer looks the same as one that has hung.
 
 ## Stream events
 
@@ -53,7 +55,7 @@ Cancellation emits an `error` event with `stop_reason="aborted"` and re-raises.
 Two adapters are registered:
 
 - **`openai`** ([`openai_responses.py`](../src/midge/providers/openai_responses.py)) speaks OpenAI's Responses API. Requests are sent with `store: false`, so each response's output items, encrypted reasoning included, are kept in `extra` and replayed on the next request to the same model. A different model receives plain text and function calls instead. Failures reported inside the stream are retried when their code is `server_error` or `rate_limit_exceeded`.
-- **`openai-compatible`** ([`openai_compat.py`](../src/midge/providers/openai_compat.py)) speaks chat completions, for servers that implement only that (ollama, vLLM, LM Studio, llama.cpp). It asks for token usage on the stream when `stream_usage` is on; some servers reject that field with a 400, which `include_usage = false` fixes. Images in tool results are dropped with a warning, since the tool role carries text only.
+- **`openai-compatible`** ([`openai_compat.py`](../src/midge/providers/openai_compat.py)) speaks chat completions, for servers that implement only that (ollama, vLLM, LM Studio, llama.cpp). It asks for token usage on the stream when `stream_usage` is on; some servers reject that field with a 400, which `include_usage = false` fixes. Images in tool results are dropped with a warning, since the tool role carries text only. Streamed reasoning is read from `reasoning` (ollama) or `reasoning_content` (vLLM and others) into `Delta.reasoning`.
 
 The Responses adapter subclasses the chat-completions one and inherits its error handling, since both talk to the same vendor.
 

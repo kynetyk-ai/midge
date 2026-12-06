@@ -142,6 +142,14 @@ def test_a_long_session_id_is_cut_to_64() -> None:
     assert len(body["prompt_cache_key"]) == 64
 
 
+def test_max_output_tokens_is_a_top_level_field() -> None:
+    assert _body([UserMessage(content="hi")], max_output_tokens=64)["max_output_tokens"] == 64
+
+
+def test_no_token_limit_is_sent_by_default() -> None:
+    assert "max_output_tokens" not in _body([UserMessage(content="hi")])
+
+
 def test_tools_are_flat_and_not_strict() -> None:
     # Strict mode would reject any tool with a defaulted parameter.
     spec = {"name": "read", "description": "d", "parameters": {"type": "object"}}

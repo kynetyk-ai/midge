@@ -63,7 +63,7 @@ def main() -> int:
                         json.dumps(declared)))
 
         midgectl.send_raw(json.dumps({"id": "p1", "type": "prompt", "message": PROMPT}))
-        frames = midgectl.read_new(timeout=120, until='"host_request"')
+        frames = midgectl.read_new(timeout=120, until="host_request")
         requests = _of(frames, "host_request")
         calls = _of(frames, "tool_call_end")
         req = requests[0] if requests else {}

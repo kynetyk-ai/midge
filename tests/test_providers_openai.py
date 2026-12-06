@@ -202,6 +202,20 @@ def test_a_short_session_id_is_sent_unchanged() -> None:
     assert cache_fields("x" * 64, None) == {"prompt_cache_key": "x" * 64}
 
 
+def test_max_output_tokens_is_sent_as_max_tokens() -> None:
+    body = encode_body(
+        messages=[], model="m", tools=None, system=None, stream_usage=False, max_output_tokens=64
+    )
+    assert body["max_tokens"] == 64
+    assert "max_output_tokens" not in body
+    assert "max_completion_tokens" not in body
+
+
+def test_no_token_limit_is_sent_by_default() -> None:
+    body = encode_body(messages=[], model="m", tools=None, system=None, stream_usage=False)
+    assert "max_tokens" not in body
+
+
 def test_tools_are_wrapped_as_functions() -> None:
     body = encode_body(
         messages=[],
@@ -309,6 +323,18 @@ def test_usage_tolerates_a_server_that_omits_fields() -> None:
 
 def test_a_chunk_with_no_usage_decodes_to_none() -> None:
     assert _provider().decode(_chunk(content="x")).usage is None
+
+
+@pytest.mark.parametrize("field", ["reasoning", "reasoning_content"])
+def test_streamed_reasoning_decodes_apart_from_the_text(field: str) -> None:
+    chunk = _chunk(content=None)
+    setattr(chunk.choices[0].delta, field, "thinking")
+    d = _provider().decode(chunk)
+    assert (d.reasoning, d.text) == ("thinking", "")
+
+
+def test_a_delta_without_reasoning_decodes_to_empty() -> None:
+    assert _provider().decode(_chunk(content="x")).reasoning == ""
 
 
 # --- error classification -------------------------------------------------

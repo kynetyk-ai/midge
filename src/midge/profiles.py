@@ -74,6 +74,7 @@ class Profile:
     # Sent with every request made under this profile, overriding the model's
     # `[models.*]` default. Unchecked, like the model id.
     reasoning_effort: str | None = None
+    max_output_tokens: int | None = None
     tools: tuple[str, ...] = ()
     # A decision for *every* discovered hook source, keyed by the extension
     # file's stem — which is what `load_extensions` stamps on every registration
@@ -175,6 +176,14 @@ def _problems(
             Diagnostic(
                 "profile_reasoning_effort_invalid",
                 {"profile": profile.name, "value": repr(effort)},
+            )
+        )
+    cap = profile.max_output_tokens
+    if cap is not None and not (type(cap) is int and cap > 0):
+        out.append(
+            Diagnostic(
+                "profile_max_output_tokens_invalid",
+                {"profile": profile.name, "value": repr(cap)},
             )
         )
     out.extend(

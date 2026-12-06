@@ -665,10 +665,18 @@ def test_an_explicit_provider_instance_is_used_as_is() -> None:
 # machine cannot hide behind the fake.
 
 
-def _sdk_chunk(*, content: str | None = None, finish_reason: str | None = None) -> Any:
-    delta = SimpleNamespace(content=content, tool_calls=None)
+def _sdk_chunk(
+    *, content: str | None = None, finish_reason: str | None = None, **extra: str
+) -> Any:
+    delta = SimpleNamespace(content=content, tool_calls=None, **extra)
     return SimpleNamespace(
         choices=[SimpleNamespace(delta=delta, finish_reason=finish_reason)], usage=None
+    )
+
+
+def _sdk_usage_chunk(*, output: int) -> Any:
+    return SimpleNamespace(
+        choices=[], usage=SimpleNamespace(prompt_tokens=10, completion_tokens=output)
     )
 
 
@@ -733,6 +741,77 @@ async def test_real_adapter_tool_call_reaches_the_state_machine() -> None:
     assert isinstance(tc, ToolCall)
     assert tc.arguments == {"path": "a"}
     assert done.message.stop_reason == "tool_use"
+
+
+def _messages(caplog: pytest.LogCaptureFixture, event: str) -> list[str]:
+    return [m for m in (r.getMessage() for r in caplog.records) if m.startswith(event + " ")]
+
+
+@pytest.mark.parametrize("field", ["reasoning", "reasoning_content"])
+async def test_a_reasoning_only_reply_is_logged_and_not_kept(
+    field: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = Client(
+        provider=_real_provider_yielding(
+            [
+                _sdk_chunk(**{field: "let me "}),
+                _sdk_chunk(**{field: "think"}),
+                _sdk_chunk(finish_reason="stop"),
+                _sdk_usage_chunk(output=56),
+            ]
+        )
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="midge.client"):
+        done = (await _run(client))[-1]
+
+    assert isinstance(done, Done)
+    assert done.message.content == []
+    assert done.message.extra == {}
+    [response] = _messages(caplog, "provider_response")
+    assert "reasoning_chars=12" in response
+    [empty] = _messages(caplog, "provider_response_no_visible_content")
+    assert "output=56" in empty and "reasoning_chars=12" in empty
+    assert "think" not in caplog.text
+
+
+async def test_output_tokens_with_no_content_are_logged_without_reasoning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = Client(
+        provider=_real_provider_yielding(
+            [_sdk_chunk(finish_reason="stop"), _sdk_usage_chunk(output=56)]
+        )
+    )
+
+    with caplog.at_level(logging.INFO, logger="midge.client"):
+        await _run(client)
+
+    [empty] = _messages(caplog, "provider_response_no_visible_content")
+    assert "output=56" in empty and "reasoning_chars=0" in empty
+
+
+async def test_reasoning_followed_by_an_answer_is_not_reported_empty(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = Client(
+        provider=_real_provider_yielding(
+            [
+                _sdk_chunk(reasoning="hmm"),
+                _sdk_chunk(content="hello"),
+                _sdk_chunk(finish_reason="stop"),
+                _sdk_usage_chunk(output=5),
+            ]
+        )
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="midge.client"):
+        done = (await _run(client))[-1]
+
+    assert isinstance(done, Done)
+    assert [c.text for c in done.message.content if isinstance(c, TextContent)] == ["hello"]
+    assert "reasoning_chars=3" in _messages(caplog, "provider_response")[0]
+    assert _messages(caplog, "provider_response_no_visible_content") == []
 
 
 # --- the model chooses the provider ---------------------------------------
@@ -835,3 +914,20 @@ async def test_an_explicit_reasoning_effort_beats_the_configured_one(
     client, provider = _routed(monkeypatch, {"m": ModelOptions(reasoning_effort="low")})
     await _collect(client.stream(messages=USER, model="m", reasoning_effort="high"))
     assert provider.bodies[0]["reasoning_effort"] == "high"
+
+
+async def test_a_models_max_output_tokens_is_sent_with_its_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, provider = _routed(monkeypatch, {"m": ModelOptions(max_output_tokens=64)})
+    await _collect(client.stream(messages=USER, model="m"))
+    assert provider.bodies[0]["max_tokens"] == 64
+    assert "reasoning_effort" not in provider.bodies[0]
+
+
+async def test_an_explicit_max_output_tokens_beats_the_configured_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, provider = _routed(monkeypatch, {"m": ModelOptions(max_output_tokens=64)})
+    await _collect(client.stream(messages=USER, model="m", max_output_tokens=8))
+    assert provider.bodies[0]["max_tokens"] == 8
