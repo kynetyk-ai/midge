@@ -157,6 +157,20 @@ def test_reasoning_effort_is_a_top_level_field() -> None:
     assert body["reasoning_effort"] == "low"
 
 
+def test_max_output_tokens_is_sent_as_max_tokens() -> None:
+    body = encode_body(
+        messages=[], model="m", tools=None, system=None, stream_usage=False, max_output_tokens=64
+    )
+    assert body["max_tokens"] == 64
+    assert "max_output_tokens" not in body
+    assert "max_completion_tokens" not in body
+
+
+def test_no_token_limit_is_sent_by_default() -> None:
+    body = encode_body(messages=[], model="m", tools=None, system=None, stream_usage=False)
+    assert "max_tokens" not in body
+
+
 def test_tools_are_wrapped_as_functions() -> None:
     body = encode_body(
         messages=[],

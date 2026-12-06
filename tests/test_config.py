@@ -434,6 +434,38 @@ def test_a_wrongly_typed_reasoning_effort_is_reported_and_ignored(tmp_path: Path
     assert config.model_options == {}
 
 
+def test_a_models_max_output_tokens_is_read_into_its_options(tmp_path: Path) -> None:
+    config = _load(
+        tmp_path,
+        project="""
+        [models."capped"]
+        provider = "p"
+        max_output_tokens = 4096
+
+        [models."both"]
+        provider = "p"
+        reasoning_effort = "low"
+        max_output_tokens = 512
+        """,
+    )
+    assert config.model_options == {
+        "capped": ModelOptions(max_output_tokens=4096),
+        "both": ModelOptions(reasoning_effort="low", max_output_tokens=512),
+    }
+
+
+@pytest.mark.parametrize("value", ["'4096'", "0", "-1", "true", "1.5"])
+def test_an_invalid_max_output_tokens_is_reported_and_ignored(
+    tmp_path: Path, value: str
+) -> None:
+    config, events = _diagnose(
+        tmp_path, f'[models."a"]\nprovider = "p"\nmax_output_tokens = {value}'
+    )
+    assert events == ["config_value_invalid"]
+    assert config.models == {"a": "p"}
+    assert config.model_options == {}
+
+
 def test_options_go_with_a_model_that_has_no_provider(tmp_path: Path) -> None:
     config, events = _diagnose(tmp_path, '[models."a"]\nreasoning_effort = "low"')
     assert events == ["config_model_provider_missing"]

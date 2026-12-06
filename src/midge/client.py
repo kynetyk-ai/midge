@@ -204,9 +204,12 @@ class Client:
             return
 
         # A caller's explicit value wins over the model's configured default.
-        effort = self.registry.options_for(model).reasoning_effort if self.registry else None
-        if effort is not None:
-            kwargs.setdefault("reasoning_effort", effort)
+        if self.registry is not None:
+            options = self.registry.options_for(model)
+            if options.reasoning_effort is not None:
+                kwargs.setdefault("reasoning_effort", options.reasoning_effort)
+            if options.max_output_tokens is not None:
+                kwargs.setdefault("max_output_tokens", options.max_output_tokens)
 
         # Repaired here, once, so a provider's encoder never has to know which
         # turns are coherent — that is a fact about midge's history.

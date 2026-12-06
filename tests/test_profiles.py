@@ -392,11 +392,12 @@ def test_any_reasoning_effort_text_is_accepted_unchecked() -> None:
 def _effort_controls(
     monkeypatch: pytest.MonkeyPatch, *profiles: Profile, hooks: Hooks | None = None
 ) -> tuple[Controls, list[dict[str, Any]]]:
-    """Controls over a client whose registry gives model "m" a default of "high"."""
+    """Controls over a client whose registry gives model "m" an effort of "high"
+    and a token cap of 4096."""
     registry = ModelRegistry(
         models={"m": "a"},
         providers={"a": ProviderConfig()},
-        options={"m": ModelOptions(reasoning_effort="high")},
+        options={"m": ModelOptions(reasoning_effort="high", max_output_tokens=4096)},
     )
     provider = FakeProvider([[say("ok"), finish()] for _ in range(3)])
     monkeypatch.setattr(registry, "provider_for", lambda model: provider)
@@ -444,3 +445,51 @@ async def test_an_explicit_request_kwarg_beats_the_profiles_reasoning_effort(
     await _turn(controls)
 
     assert bodies[0]["reasoning_effort"] == "minimal"
+
+
+# --- max_output_tokens (#166) -----------------------------------------------
+
+
+@pytest.mark.parametrize("cap", [0, -1, True, "64", 1.5])
+def test_a_max_output_tokens_that_is_not_a_positive_int_drops_the_profile(cap: Any) -> None:
+    profiles = ProfileSet()
+    profiles.add(Profile(name="p", description="d", prompt="go", max_output_tokens=cap))
+
+    diagnostics = validate(profiles, tools=_tools(), hook_names=set())
+
+    assert [d.event for d in diagnostics] == ["profile_max_output_tokens_invalid"]
+    assert len(profiles) == 0
+
+
+async def test_a_profiles_max_output_tokens_beats_the_models_and_a_switch_clears_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capped = Profile(name="capped", description="d", prompt="go", max_output_tokens=64)
+    plain = Profile(name="plain", description="d", prompt="go")
+    controls, bodies = _effort_controls(monkeypatch, capped, plain)
+
+    controls.use_profile("capped")
+    await _turn(controls)
+    controls.use_profile("plain")
+    await _turn(controls)
+
+    assert [b["max_tokens"] for b in bodies] == [64, 4096]
+    assert [p["max_output_tokens"] for p in controls.profile_list()] == [64, None]
+
+
+async def test_an_explicit_request_kwarg_beats_the_profiles_max_output_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hooks = Hooks()
+
+    def explicit(ev: BeforeProviderRequest, ctx: object) -> ProviderRequestResult:
+        return ProviderRequestResult(kwargs={**ev.kwargs, "max_output_tokens": 8})
+
+    hooks.on("before_provider_request", explicit)
+    capped = Profile(name="capped", description="d", prompt="go", max_output_tokens=64)
+    controls, bodies = _effort_controls(monkeypatch, capped, hooks=hooks)
+
+    controls.use_profile("capped")
+    await _turn(controls)
+
+    assert bodies[0]["max_tokens"] == 8

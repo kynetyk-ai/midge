@@ -1604,6 +1604,7 @@ async def test_get_profiles_returns_what_was_discovered(tmp_path: Path) -> None:
             "description": "Reviews recent work.",
             "model": None,
             "reasoning_effort": None,
+            "max_output_tokens": None,
             "tools": ["read"],
             "hooks": [],
             "prompt": "Assume it is wrong.",
