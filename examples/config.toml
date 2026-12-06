@@ -178,9 +178,8 @@ max_delay = 60.0
 # This table follows the same precedence as every other one, which means a
 # *project* `.midge/config.toml` can set it. midge gitignores that file, but
 # another repository need not — so a checkout you did not write could enable
-# this and point it at its own directory. The TUI applies it from a project
-# file only after you approve that file; RPC and headless runs apply it as
-# written.
+# this and point it at its own directory. The TUI applies a project file only
+# once you trust its folder; RPC and headless runs apply it as written.
 #
 # `dir` defaults to `cwd/.agents/extensions` — `.agents/` rather than `.midge/`
 # because an extension is source you would commit, not runtime state.
@@ -228,9 +227,8 @@ builtin = true
 # Env: MIDGE_APPROVE_TOOLS
 approve_tools = true
 
-# Where the TUI records which versions of project config files you approved
-# (see docs/running.md, "Project config approval"). A project file cannot set
-# this. File-only.
+# Where the TUI records the project folders you trust (see docs/running.md,
+# "Trusting a project"). Read from this personal file only. File-only.
 # trust_file = "~/.midge/trusted.json"
 
 

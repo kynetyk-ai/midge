@@ -145,8 +145,8 @@ be unavailable anyway; `builtin` is about whether they exist at all.
 
 `[extensions] enabled` loads the directory without a flag. It is off by default because an
 extension is arbitrary Python imported at startup — turning it on in a project is a statement that
-you trust that project's code. The TUI asks you to approve the file before applying it, and again
-after each edit ([running](running.md#the-tui)).
+you trust that project's code. The TUI asks you to trust the folder before applying the file
+([running](running.md#the-tui)).
 
 If you would rather not use a profile at all, `[agent] system_prompt` (or `system_prompt_file`)
 sets the base prompt directly — the identity any session starts with when no profile is active.

@@ -9,7 +9,7 @@ Two files are read, project first:
 1. `./.midge/config.toml`
 2. `~/.midge/config.toml`
 
-They are merged key by key, and the project file wins for any key both set. A project file that sets `model` therefore keeps your personal `[log] level`. In the TUI, a project file's privileged keys apply only after you approve the file (see [running](running.md#the-tui)).
+They are merged key by key, and the project file wins for any key both set. A project file that sets `model` therefore keeps your personal `[log] level`. In the TUI, the project file applies only once you trust its folder (see [running](running.md#the-tui)).
 
 ```toml
 model = "ibm/granite-3.2-8b"
@@ -43,8 +43,8 @@ A bad configuration never stops midge from starting. Each problem becomes a warn
 | A key or section no setting reads | `config_key_unknown`, `config_section_unknown` |
 | A value of the wrong type or outside its allowed set | `config_value_invalid` |
 | Both `[provider]` and `[providers.*]` set (the singular form is ignored) | `config_provider_singular_ignored` |
-| A project file's privileged keys ignored because the TUI user did not approve it | `config_project_untrusted` |
-| The approval store cannot be read or written | `config_trust_file_unreadable`, `config_trust_file_unwritable` |
+| A project file ignored because its folder is not trusted (TUI only) | `config_project_untrusted` |
+| The trust file cannot be read or written | `config_trust_file_unreadable`, `config_trust_file_unwritable` |
 
 `load` returns these as `Diagnostic` objects without logging them, because it runs before logging is configured (the log level is one of the settings it resolves). The entrypoint passes them to `emit` once logging is up.
 

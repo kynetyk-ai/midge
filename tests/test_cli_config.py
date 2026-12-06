@@ -162,7 +162,7 @@ def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     # These tests are about what a project file does once it applies.
-    monkeypatch.setattr(trust, "prompt", lambda untrusted: True)
+    monkeypatch.setattr(trust, "prompt", lambda folder: True)
     # `run_tui` takes the `Controls` both front-ends share; the agent is on it.
     monkeypatch.setattr(tui, "run_tui", lambda controls, **kw: captured.append(controls.agent))
     main(argv)

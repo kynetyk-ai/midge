@@ -37,7 +37,7 @@ def _no_trust_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     except ImportError:
         return
 
-    def refuse(untrusted: object) -> bool:
-        raise AssertionError(f"unexpected trust prompt: {untrusted}")
+    def refuse(folder: object) -> bool:
+        raise AssertionError(f"unexpected trust prompt: {folder}")
 
     monkeypatch.setattr(trust, "prompt", refuse)

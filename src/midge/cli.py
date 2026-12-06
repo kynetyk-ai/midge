@@ -205,7 +205,7 @@ def main(argv: list[str] | None = None) -> None:
     # Config is parsed before logging is configured, because the log level is one
     # of the things it resolves. `load` therefore logs nothing and hands back
     # diagnostics, which are emitted as soon as there is somewhere to put them.
-    # The TUI asks before a project file's privileged keys apply; RPC has
+    # The TUI applies the project file only once its folder is trusted; RPC has
     # nobody to ask and applies the file as written.
     trust_notices: list[str] = []
     if args.rpc:

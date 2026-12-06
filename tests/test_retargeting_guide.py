@@ -31,7 +31,7 @@ def test_the_guides_domain_runs_as_the_guide_says(
     (tmp_path / ".midge" / "config.toml").write_text(_blocks("toml")[0])
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(trust, "prompt", lambda untrusted: True)
+    monkeypatch.setattr(trust, "prompt", lambda folder: True)
     captured: list[Agent] = []
     monkeypatch.setattr(tui, "run_tui", lambda controls, **kw: captured.append(controls.agent))
 

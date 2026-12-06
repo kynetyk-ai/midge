@@ -62,7 +62,7 @@ Each module's `SYSTEM_PROMPT` is stripped and joined with blank lines in load or
 
 `--extension-dir` is honoured on every run. To load a directory without the flag, set `[extensions] enabled = true` in the config file. The directory is `[extensions] dir`, defaulting to `.agents/extensions` under the working directory.
 
-Autoload is off by default because an extension is arbitrary Python executed in the midge process at startup. It can register tools, add hooks that block or rewrite tool calls, and declare profiles that change which hooks are active. A project's `.midge/config.toml` can set this table, so enabling it in a repository you did not write runs that repository's code. The TUI asks before applying it from a project file; RPC does not (see [running](running.md#the-tui)). See [`examples/config.toml`](../examples/config.toml) for the keys and their environment variables.
+Autoload is off by default because an extension is arbitrary Python executed in the midge process at startup. It can register tools, add hooks that block or rewrite tool calls, and declare profiles that change which hooks are active. A project's `.midge/config.toml` can set this table, so enabling it in a repository you did not write runs that repository's code. The TUI applies a project file only once you trust its folder; RPC does not ask (see [running](running.md#the-tui)). See [`examples/config.toml`](../examples/config.toml) for the keys and their environment variables.
 
 ## Reload
 

@@ -1,10 +1,8 @@
-"""Asking the person before a project's privileged config keys apply.
+"""Asking the person whether to trust a project folder's `.midge/config.toml`.
 
-`Config.load(trusted=...)` drops the project file's `PRIVILEGED` keys unless the
-callback approves that file. Approvals are a JSON object in the trust file
-mapping a project config's resolved path to the SHA-256 of the version that was
-approved, so any edit to the file asks again. Only the TUI does this: RPC and
-headless runs have nobody to ask and apply the project file as written.
+Trusted folders are a JSON list of resolved paths in the trust file. Until a
+folder is trusted its config file is ignored entirely. Only the TUI does this:
+RPC and headless runs have nobody to ask and apply the project file as written.
 """
 
 from __future__ import annotations
@@ -19,12 +17,12 @@ from textual.binding import Binding, BindingType
 from textual.containers import Vertical
 from textual.widgets import Static
 
-from midge.config import Config, Diagnostic, UntrustedFile
+from midge.config import Config, Diagnostic, config_paths
 
 _EXPLANATION = (
-    "Extensions run Python at startup, approve_tools = false stops the TUI asking "
-    "before tools run, and a provider or model entry can send your API key to "
-    "another server. Until you approve this version of the file, midge ignores them."
+    "Its .midge/config.toml can load extensions (Python that runs at startup), "
+    "turn off tool approval, and send your API key to another server. "
+    "Until you trust this folder, midge ignores that file."
 )
 
 
@@ -41,89 +39,75 @@ class TrustApp(App[bool]):
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("y", "answer(True)", "Approve"),
+        Binding("y", "answer(True)", "Trust"),
         Binding("n", "answer(False)", "Ignore"),
         Binding("escape", "answer(False)", "Ignore", show=False),
         Binding("ctrl+c", "answer(False)", "Ignore", show=False, priority=True),
         Binding("ctrl+d", "answer(False)", "Ignore", show=False, priority=True),
     ]
 
-    def __init__(self, untrusted: UntrustedFile) -> None:
+    def __init__(self, folder: Path) -> None:
         super().__init__()
-        self.untrusted = untrusted
+        self.folder = folder
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(f"{self.untrusted.path} sets:", markup=False)
-            yield Static("  " + ", ".join(self.untrusted.keys), markup=False)
+            yield Static(f"Trust {self.folder}?", markup=False)
             yield Static(_EXPLANATION, markup=False)
-            yield Static("[y] approve   [n] ignore them this run", markup=False, classes="choices")
+            yield Static("[y] trust   [n] ignore its config this run", markup=False, classes="choices")
 
-    def action_answer(self, approved: bool) -> None:
-        self.exit(approved)
+    def action_answer(self, trusted: bool) -> None:
+        self.exit(trusted)
 
 
-def prompt(untrusted: UntrustedFile) -> bool:
-    return bool(TrustApp(untrusted).run())
+def prompt(folder: Path) -> bool:
+    return bool(TrustApp(folder).run())
 
 
 def load_trusted_config(
     *,
     cwd: Path | None = None,
     home: Path | None = None,
-    ask: Callable[[UntrustedFile], bool] | None = None,
+    ask: Callable[[Path], bool] | None = None,
 ) -> tuple[Config, list[Diagnostic], list[str]]:
-    """The config with the project's privileged keys applied only if approved,
+    """The config, with the project file applied only if its folder is trusted,
     its diagnostics, and notices to show on screen.
 
-    The first load refuses the project file, which also keeps a project's
-    `trust_file` from choosing the store. The second load checks the store
-    again, so a file edited while the prompt was open is still refused.
+    The first load ignores the project file, so the trust file always comes from
+    the personal config and a project cannot choose it.
     """
-    config, diagnostics = Config.load(cwd=cwd, home=home, trusted=lambda path, digest: False)
-    pending = config.untrusted
-    if pending is None:
+    config, diagnostics = Config.load(cwd=cwd, home=home, trust_project=False)
+    if not any(d.event == "config_project_untrusted" for d in diagnostics):
         return config, diagnostics, []
+    project = config_paths(cwd=cwd, home=home)[0]
+    folder = project.parent.parent.resolve()
     store = config.tui.trust_file or (home or Path.home()) / ".midge" / "trusted.json"
-    approvals, problems = _read_store(store)
-    key = str(pending.path.resolve())
-    if approvals.get(key) != pending.digest:
-        if not (ask or prompt)(pending):
-            return config, diagnostics + problems, [_notice(pending)]
-        approvals[key] = pending.digest
-        problems += _write_store(store, approvals)
-    config, diagnostics = Config.load(
-        cwd=cwd,
-        home=home,
-        trusted=lambda path, digest: approvals.get(str(path.resolve())) == digest,
-    )
-    notices = [_notice(config.untrusted)] if config.untrusted is not None else []
-    return config, diagnostics + problems, notices
+    trusted, problems = _read_store(store)
+    if str(folder) not in trusted:
+        if not (ask or prompt)(folder):
+            notice = f"Ignored {project}: {folder} is not trusted. midge asks again next start."
+            return config, diagnostics + problems, [notice]
+        problems += _write_store(store, sorted({*trusted, str(folder)}))
+    config, diagnostics = Config.load(cwd=cwd, home=home)
+    return config, diagnostics + problems, []
 
 
-def _notice(untrusted: UntrustedFile) -> str:
-    return (
-        f"Ignored {', '.join(untrusted.keys)} in {untrusted.path}: not approved. "
-        "midge asks again next time it starts here."
-    )
-
-
-def _read_store(path: Path) -> tuple[dict[str, str], list[Diagnostic]]:
+def _read_store(path: Path) -> tuple[list[str], list[Diagnostic]]:
     if not path.is_file():
-        return {}, []
+        return [], []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        return {}, [Diagnostic("config_trust_file_unreadable", {"path": path, "error": e})]
-    if not isinstance(data, dict):
-        return {}, [Diagnostic("config_trust_file_unreadable", {"path": path, "error": "not an object"})]
-    return {k: v for k, v in data.items() if isinstance(v, str)}, []
+        return [], [Diagnostic("config_trust_file_unreadable", {"path": path, "error": e})]
+    if not isinstance(data, list):
+        return [], [Diagnostic("config_trust_file_unreadable", {"path": path, "error": "not a list"})]
+    return [p for p in data if isinstance(p, str)], []
 
 
-def _write_store(path: Path, approvals: dict[str, str]) -> list[Diagnostic]:
+def _write_store(path: Path, folders: list[str]) -> list[Diagnostic]:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(approvals, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(folders, indent=2) + "\n", encoding="utf-8")
     except OSError as e:
         return [Diagnostic("config_trust_file_unwritable", {"path": path, "error": e})]
     return []
