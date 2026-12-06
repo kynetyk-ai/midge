@@ -291,6 +291,7 @@ class Client:
                     tool_idx_map: dict[int, int] = {}
                     tool_arg_buffers: dict[int, str] = {}
                     stop_reason: StopReason | None = None
+                    reasoning_chars = 0
                     partial.usage = None
 
                     try:
@@ -306,6 +307,7 @@ class Client:
                                 partial.usage = ev.usage
                             if ev.extra:
                                 partial.extra.update(ev.extra)
+                            reasoning_chars += len(ev.reasoning)
 
                             if ev.text:
                                 if text_index is None:
@@ -383,13 +385,27 @@ class Client:
                         # explicit reason means by closing the stream.
                         partial.stop_reason = stop_reason or "stop"
                         _logger.debug(
-                            "provider_response provider=%s model=%s stop=%s blocks=%d attempt=%d",
+                            "provider_response provider=%s model=%s stop=%s blocks=%d "
+                            "reasoning_chars=%d attempt=%d",
                             provider.name,
                             model,
                             partial.stop_reason,
                             len(partial.content),
+                            reasoning_chars,
                             att.retry_state.attempt_number,
                         )
+                        output = partial.usage.output if partial.usage else 0
+                        if not partial.content and (output or reasoning_chars):
+                            # A thinking model that never got to the answer
+                            # otherwise looks the same as one that sent nothing.
+                            _logger.info(
+                                "provider_response_no_visible_content model=%s stop=%s "
+                                "output=%d reasoning_chars=%d",
+                                model,
+                                partial.stop_reason,
+                                output,
+                                reasoning_chars,
+                            )
                         if partial.usage is not None:
                             u = partial.usage
                             _logger.info(

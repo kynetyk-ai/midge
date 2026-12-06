@@ -18,6 +18,7 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 - Host requests: an extension tool can ask the RPC host and await the answer with `midge.host.request` (`docs/host.md`). The host turns the channel on per kind with `set_host_requests`, answers `host_request` frames with `host_response`, and sees `host_request_cancelled` on timeout or abort; `get_state` reports the declared kinds. `MidgeClient.set_host_requests()` and `MidgeClient.respond()` (#195).
 - `reasoning_effort` on `Profile` and `@subagent`, overriding the model's `[models.*]` value for requests made under that profile or by that sub-agent. `get_profiles` reports it (#196).
 - `usage` (`{input, output, cached}`) on the `assistant_message_end` RPC frame when the provider reported token counts (#191).
+- The `openai-compatible` adapter reads streamed reasoning (`reasoning` or `reasoning_content`) and midge logs it: `reasoning_chars` on the DEBUG `provider_response` line, `provider_response_no_visible_content` at INFO for a response with output tokens or reasoning but no text or tool call, and `turn_ended_empty` when a turn ends on a reply with neither. Reasoning text is not kept (#165).
 - A guard against a model repeating one tool call: after `[agent] repeat_limit` (default 5) consecutive calls with the same tool, arguments and result, the result is replaced by a message saying the model is repeating itself, and `tool_call_repeated` is logged (#194).
 
 ### Changed

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from typing import Any, cast
 
@@ -27,7 +28,7 @@ from midge.messages import (
 from midge.providers import Delta, ToolCallFragment
 from midge.providers.openai_compat import encode_messages
 from midge.tools import ToolRegistry, tool
-from tests.fakes import finish, install, install_provider, say, tcall
+from tests.fakes import finish, install, install_provider, say, tcall, tokens
 
 _MARKER = object()
 
@@ -59,6 +60,35 @@ async def test_single_turn_text_only() -> None:
     assert len(agent.history) == 2
     assert isinstance(agent.history[0], UserMessage)
     assert isinstance(agent.history[1], AssistantMessage)
+
+
+async def test_a_turn_ending_on_an_empty_reply_says_so(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = Client()
+    install(client, [[Delta(reasoning="thinking"), tokens(output=56), finish()]])
+    agent = Agent(client=client, model="gpt-4o")
+
+    with caplog.at_level(logging.INFO, logger="midge.agent"):
+        msg = await agent.run("hi")
+
+    assert isinstance(msg, AssistantMessage) and msg.content == []
+    assert any(
+        r.getMessage() == "turn_ended_empty model=gpt-4o stop=stop" for r in caplog.records
+    )
+
+
+async def test_a_turn_ending_on_text_is_not_reported_empty(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = Client()
+    install(client, [[say("hello"), finish()]])
+    agent = Agent(client=client, model="gpt-4o")
+
+    with caplog.at_level(logging.INFO, logger="midge.agent"):
+        await agent.run("hi")
+
+    assert not any(r.getMessage().startswith("turn_ended_empty") for r in caplog.records)
 
 
 async def test_single_tool_call_then_finish() -> None:

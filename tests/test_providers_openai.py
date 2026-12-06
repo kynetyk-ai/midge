@@ -266,6 +266,18 @@ def test_a_chunk_with_no_usage_decodes_to_none() -> None:
     assert _provider().decode(_chunk(content="x")).usage is None
 
 
+@pytest.mark.parametrize("field", ["reasoning", "reasoning_content"])
+def test_streamed_reasoning_decodes_apart_from_the_text(field: str) -> None:
+    chunk = _chunk(content=None)
+    setattr(chunk.choices[0].delta, field, "thinking")
+    d = _provider().decode(chunk)
+    assert (d.reasoning, d.text) == ("thinking", "")
+
+
+def test_a_delta_without_reasoning_decodes_to_empty() -> None:
+    assert _provider().decode(_chunk(content="x")).reasoning == ""
+
+
 # --- error classification -------------------------------------------------
 
 
