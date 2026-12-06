@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OpenAI prompt caching: a session's requests carry one `prompt_cache_key` and hit the cache.
 
-    python3 e2e/scenarios/prompt_cache.py [check-name ...]
+    python3 e2e/scenarios/prompt_cache.py [--image midge-test] [check-name ...]
 
 Each check starts its own container and sends two prompts in one session. The
 first prompt is long enough to clear OpenAI's 1024-token caching minimum on its
@@ -11,6 +11,7 @@ The log's payload cap is raised so the whole request body is visible.
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -96,8 +97,13 @@ def check_chat_completions_on_openai() -> None:
 
 
 def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--image", default=midgectl.IMAGE)
+    p.add_argument("checks", nargs="*")
+    args = p.parse_args()
+    midgectl.IMAGE = args.image
     checks = (check_responses_adapter, check_chat_completions_on_openai)
-    only = sys.argv[1:]
+    only = args.checks
     for check in checks:
         if only and check.__name__ not in only:
             continue
