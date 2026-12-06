@@ -20,6 +20,7 @@ from midge.commands import Controls
 from midge.config import DEFAULT_KEEP_RECENT, Config, ProviderConfig
 from midge.persistence import Session
 from midge.providers import ModelRegistry
+from midge.tui import trust
 
 
 def test_unset_flags_are_none_so_config_can_win() -> None:
@@ -159,6 +160,9 @@ def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> 
     """Drive `main` far enough to inspect the composed agent."""
     captured: list[Agent] = []
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    # These tests are about what a project file does once it applies.
+    monkeypatch.setattr(trust, "prompt", lambda untrusted: True)
     # `run_tui` takes the `Controls` both front-ends share; the agent is on it.
     monkeypatch.setattr(tui, "run_tui", lambda controls, **kw: captured.append(controls.agent))
     main(argv)

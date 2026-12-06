@@ -30,10 +30,11 @@ Discovery, project before user, merged per key:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
@@ -173,6 +174,19 @@ class TuiConfig:
     """
 
     approve_tools: bool = True
+    # Where approvals of project config files are recorded. None means
+    # `~/.midge/trusted.json`, resolved where it is used.
+    trust_file: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UntrustedFile:
+    """A project config whose privileged keys were ignored, and the SHA-256 of
+    the bytes that were parsed, so an approval names exactly that version."""
+
+    path: Path
+    digest: str
+    keys: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,12 +267,32 @@ class Config:
     models: Mapping[str, str] = dataclass_field(default_factory=dict)
     # Only for models in `models`; a model with no options is absent.
     model_options: Mapping[str, ModelOptions] = dataclass_field(default_factory=dict)
+    # Set when `trusted` refused the project file. Not a setting.
+    untrusted: UntrustedFile | None = None
 
     @classmethod
     def load(
-        cls, *, cwd: Path | None = None, home: Path | None = None
+        cls,
+        *,
+        cwd: Path | None = None,
+        home: Path | None = None,
+        trusted: Callable[[Path, str], bool] | None = None,
     ) -> tuple[Config, list[Diagnostic]]:
-        merged, diagnostics = _read(config_paths(cwd=cwd, home=home))
+        """`trusted(path, digest)` decides whether the project file's
+        `PRIVILEGED` keys apply. None applies them, which is what RPC and
+        headless runs do."""
+        project, user = config_paths(cwd=cwd, home=home)
+        diagnostics: list[Diagnostic] = []
+        merged, digest = _read(project, diagnostics)
+        untrusted = None
+        keys = _privileged(merged)
+        if trusted is not None and keys and not trusted(project, digest):
+            untrusted = UntrustedFile(project, digest, keys)
+            merged = _without(merged, keys)
+            diagnostics.append(
+                Diagnostic("config_project_untrusted", {"path": project, "ignored": ",".join(keys)})
+            )
+        _fold(merged, _read(user, diagnostics)[0])
         src = _Source(merged, diagnostics)
         models, model_options = _models(src)
         config = cls(
@@ -323,10 +357,12 @@ class Config:
                 approve_tools=src.flag(
                     "tui", "approve_tools", "MIDGE_APPROVE_TOOLS", default=True
                 ),
+                trust_file=src.path("tui", "trust_file"),
             ),
             providers=_providers(src),
             models=models,
             model_options=model_options,
+            untrusted=untrusted,
         )
         diagnostics.extend(src.unrecognized())
         if config.providers and (config.provider or config.base_url):
@@ -433,25 +469,55 @@ def _as(src: _Source, key: str, raw: Any, want: type) -> Any:
 
 # --- reading and merging ---------------------------------------------------
 
+# Keys a project file can use to run code, stop the TUI asking before tools run,
+# or send a credential to another server. `trust_file` is here so a project
+# cannot point the approval store at a file it wrote.
+PRIVILEGED = (
+    "extensions",
+    "provider",
+    "providers",
+    "models",
+    "tui.approve_tools",
+    "tui.trust_file",
+)
 
-def _read(paths: Iterable[Path]) -> tuple[dict[str, Any], list[Diagnostic]]:
-    merged: dict[str, Any] = {}
-    diagnostics: list[Diagnostic] = []
-    for path in paths:
-        if not path.is_file():
-            continue
-        try:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
-            diagnostics.append(
-                Diagnostic(
-                    "config_file_unreadable",
-                    {"path": path, "error": f"{type(e).__name__}: {e}"},
-                )
+
+def _privileged(data: dict[str, Any]) -> tuple[str, ...]:
+    def present(key: str) -> bool:
+        section, _, inner = key.partition(".")
+        table = data.get(section)
+        return section in data if not inner else isinstance(table, dict) and inner in table
+
+    return tuple(k for k in PRIVILEGED if present(k))
+
+
+def _without(data: dict[str, Any], keys: Iterable[str]) -> dict[str, Any]:
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in data.items()}
+    for key in keys:
+        section, _, inner = key.partition(".")
+        if inner:
+            out[section].pop(inner)
+        else:
+            out.pop(section)
+    return out
+
+
+def _read(path: Path, diagnostics: list[Diagnostic]) -> tuple[dict[str, Any], str]:
+    """The parsed file and the SHA-256 of its bytes; empty for a missing or
+    unreadable file."""
+    if not path.is_file():
+        return {}, ""
+    try:
+        raw = path.read_bytes()
+        return tomllib.loads(raw.decode("utf-8")), hashlib.sha256(raw).hexdigest()
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        diagnostics.append(
+            Diagnostic(
+                "config_file_unreadable",
+                {"path": path, "error": f"{type(e).__name__}: {e}"},
             )
-            continue
-        _fold(merged, data)
-    return merged, diagnostics
+        )
+        return {}, ""
 
 
 def _fold(into: dict[str, Any], data: dict[str, Any]) -> None:
@@ -676,6 +742,7 @@ __all__ = [
     "DEFAULT_PAYLOAD_CHARS",
     "DEFAULT_REPEAT_LIMIT",
     "DEFAULT_SYSTEM_SKILL_DIR",
+    "PRIVILEGED",
     "Config",
     "Diagnostic",
     "ExtensionConfig",
@@ -683,6 +750,7 @@ __all__ = [
     "ProviderConfig",
     "RetryConfig",
     "SkillsConfig",
+    "UntrustedFile",
     "config_paths",
     "emit",
 ]

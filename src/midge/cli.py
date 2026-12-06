@@ -205,22 +205,26 @@ def main(argv: list[str] | None = None) -> None:
     # Config is parsed before logging is configured, because the log level is one
     # of the things it resolves. `load` therefore logs nothing and hands back
     # diagnostics, which are emitted as soon as there is somewhere to put them.
-    config, diagnostics = Config.load()
-    # TUI path needs Textual. Import here so the failure message prints
-    # before logging is configured (logging does not exist yet).
-    if not args.rpc:
+    # The TUI asks before a project file's privileged keys apply; RPC has
+    # nobody to ask and applies the file as written.
+    trust_notices: list[str] = []
+    if args.rpc:
+        config, diagnostics = Config.load()
+        handler = None
+        fallback = None
+    else:
+        # TUI path needs Textual. Import here so the failure message prints
+        # before logging is configured (logging does not exist yet).
         try:
-            from midge.tui import tui_log_handler
+            from midge.tui import load_trusted_config, tui_log_handler
         except ImportError:
             print("midge: the TUI needs Textual; install midge[tui], or run midge --rpc",
                   file=sys.stderr)
             sys.exit(2)
 
+        config, diagnostics, trust_notices = load_trusted_config()
         handler = tui_log_handler(config.log.file)
         fallback = tui_log_handler()
-    else:
-        handler = None
-        fallback = None
 
     # Before `load_extensions`/`load_skills`, which are the two loudest
     # loaders — a handler installed after them loses every startup diagnostic.
@@ -434,7 +438,7 @@ def main(argv: list[str] | None = None) -> None:
     # A missing key is otherwise a 401 on the first prompt. Logged for RPC,
     # and shown on screen in the TUI, where nobody is reading the log.
     active = model_registry.provider_for(model) if model_registry else client.provider
-    notices = [n for n in (active.credential_problem(),) if n]
+    notices = [*trust_notices, *(n for n in (active.credential_problem(),) if n)]
     if notices:
         _logger.warning("provider_credential_missing provider=%s", active.name)
     agent = Agent(
