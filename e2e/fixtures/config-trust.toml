@@ -1,0 +1,7 @@
+# For checking the TUI's project trust prompt (#185): a project config that
+# autoloads the notes extension, so whether it applied shows in the drawer as
+# the `notes` profile.
+
+[extensions]
+enabled = true
+dir = "/opt/midge/examples/notes_extension"

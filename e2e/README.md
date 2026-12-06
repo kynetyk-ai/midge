@@ -52,6 +52,12 @@ python3 e2e/midgectl.py tui-screen --until "toybox" --timeout 60
 python3 e2e/midgectl.py tui-down
 ```
 
+The entrypoint writes `/work/.midge/config.toml`, so the TUI first asks whether to trust `/work`
+([running](../docs/running.md#the-tui)); press `y` (`tui-keys y`). The container's `HOME` is fresh
+each run, so it asks every time unless `-e HOME=/run/midge/sessions/home` keeps the trust file in
+`e2e/.state/tui-sessions/home`. `--config config-trust.toml` autoloads the notes extension, so the
+drawer's `notes` profile shows whether the project config applied.
+
 `tui-screen` prints the *rendered* screen as text, so a check asserts on what a
 person would see — a tag Textual swallowed as markup is visibly missing.
 

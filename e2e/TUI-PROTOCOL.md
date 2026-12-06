@@ -32,6 +32,9 @@ a hint to list models under `[models]`. Use it when testing model switching.
 
 ### 1. The basics still work
 
+The first screen asks whether to trust `/work`, because the harness writes a project config there.
+Press `y`.
+
 Type something. `Enter` submits, `Ctrl+O` inserts a newline, `Ctrl+C`
 interrupts a running turn, `Ctrl+D` quits.
 
