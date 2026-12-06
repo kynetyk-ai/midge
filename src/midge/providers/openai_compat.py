@@ -357,8 +357,13 @@ class OpenAIProvider:
         if choice.finish_reason:
             stop = _FINISH_REASON_TO_STOP_REASON.get(choice.finish_reason, "stop")
 
+        # Not part of the chat-completions schema: ollama sends `reasoning`,
+        # vLLM and others `reasoning_content`.
+        reasoning = getattr(delta, "reasoning", None) or getattr(delta, "reasoning_content", None)
+
         return Delta(
             text=delta.content or "",
+            reasoning=reasoning if isinstance(reasoning, str) else "",
             tool_calls=tuple(fragments),
             stop_reason=stop,
             usage=usage,

@@ -302,6 +302,10 @@ class Agent:
                 # prompt — which is what makes steering feel immediate.
                 steered = self._drain_steering(new_messages)
                 if not steered:
+                    if not partial.content:
+                        _logger.info(
+                            "turn_ended_empty model=%s stop=%s", model, partial.stop_reason
+                        )
                     break
                 for ev in steered:
                     yield ev
