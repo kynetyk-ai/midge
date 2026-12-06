@@ -144,9 +144,17 @@ class Provider(Protocol):
         model: str,
         tools: list[dict[str, Any]] | None,
         system: str | None,
+        session_id: str | None = None,
+        cache_retention: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        """Build the request body. Receives already-repaired history."""
+        """Build the request body. Receives already-repaired history.
+
+        `session_id` names the conversation and `cache_retention` is the
+        operator's prompt-cache setting. Whether either reaches the wire, and
+        under which field, is the vendor's business; a provider without a
+        prompt cache ignores both.
+        """
         ...
 
     def open(self, body: dict[str, Any]) -> Any:

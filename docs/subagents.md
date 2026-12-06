@@ -129,6 +129,9 @@ the run times out or is interrupted. `list_sessions` omits these files by defaul
 one would resume the middle of a tool call. With no parent session (`--no-session`), no child
 transcript is written.
 
+Each run also names itself to the provider with its own session id, derived from the parent's, so
+OpenAI caches its prompt separately ([providers](providers.md#prompt-caching)).
+
 ## Live events
 
 In [RPC](rpc.md) mode, a child's tool executions, errors and end are forwarded to the client with
@@ -151,7 +154,7 @@ diagnostics:
 ## Binding
 
 A tool cannot see the agent that called it, so each entrypoint calls
-`bind_subagents(registry, client=..., model=..., hooks=..., session=..., subagents=...)` to give
+`bind_subagents(registry, client=..., model=..., hooks=..., session=..., session_id=..., subagents=...)` to give
 every `spawn_*` tool what it needs to run a child. It does nothing on a registry without sub-agents.
 `Controls.bind_subagents` in [`commands.py`](../src/midge/commands.py) re-binds after `reload`,
 `new_session`, `open_session` and a profile switch, so a custom entrypoint that uses `Controls` needs no

@@ -40,6 +40,15 @@ model = "gpt-6-luna"
 # include_usage = true
 
 
+[cache]
+# How long OpenAI keeps a session's prompt cache: "in_memory" or "24h". Sent as
+# `prompt_cache_retention` by the `openai` adapter, and by `openai-compatible`
+# only when its base_url is api.openai.com, for every model including those in
+# `[providers.*]`. Omit to send nothing and get OpenAI's default. Passed through
+# unchecked. Env: MIDGE_CACHE_RETENTION
+# retention = "24h"
+
+
 # --- the model registry ----------------------------------------------------
 #
 # Optional, and empty by default. What it buys you is more than one service at

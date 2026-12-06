@@ -57,6 +57,17 @@ Two adapters are registered:
 
 The Responses adapter subclasses the chat-completions one and inherits its error handling, since both talk to the same vendor.
 
+## Prompt caching
+
+`Agent.session_id` names the conversation, and `Client.stream` passes it to `Provider.encode` with `[cache] retention` from the config. The provider decides what reaches the wire:
+
+- `openai` sends `prompt_cache_key` on every request, and `prompt_cache_retention` when `[cache] retention` is set.
+- `openai-compatible` sends the same two fields only when its `base_url` host is `api.openai.com` (or unset). Other servers get neither, since some reject fields they do not know.
+
+The key is the session id cut to OpenAI's 64-character limit; an id longer than that keeps its first 47 characters and ends in a hash of the whole id, so ids that differ only at the end still get different keys. A `prompt_cache_key` passed by a `before_provider_request` hook replaces the derived one.
+
+`Controls` sets the session id to the transcript's file stem, so reopening a transcript reuses its key. With no transcript it is a random id fixed for the process. A [sub-agent](subagents.md) run gets `<parent id>/<tool call id>`, because its prompt prefix shares nothing with its parent's.
+
 ## Choosing a provider
 
 With no model registry, every request goes to one provider set by `[provider]`:

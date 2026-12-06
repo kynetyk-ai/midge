@@ -177,6 +177,7 @@ class Agent:
         steering: SteeringQueue | None = None,
         reasoning_effort: str | None = None,
         repeat_limit: int = 0,
+        session_id: str | None = None,
     ) -> None:
         self.client = client
         self.model = model
@@ -191,6 +192,9 @@ class Agent:
         self.steering = steering
         # 0 turns the guard off; see `_RepeatGuard`.
         self.repeat_limit = repeat_limit
+        # Names the conversation to the provider, which may use it to route
+        # requests to its prompt cache. Kept current by `Controls`.
+        self.session_id = session_id
         self.history: list[Message] = []
         self._running = False
         # Run at the loop edge, where history may change; see `Controls.run_turn`.
@@ -267,6 +271,7 @@ class Agent:
                 model=model,
                 tools=tools,
                 system=system,
+                session_id=self.session_id,
                 **extra,
             ):
                 yield ev

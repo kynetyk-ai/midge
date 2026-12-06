@@ -52,6 +52,10 @@ Only entrypoints construct a `Config`. Library modules receive the values they n
 
 `[agent] repeat_limit` (default 5, file-only) is how many consecutive identical tool calls with identical results the loop allows before telling the model it is repeating itself; `0` turns the guard off. The behaviour is described in [agent loop](agent-loop.md#tool-calls).
 
+## Prompt cache
+
+`[cache] retention` (env `MIDGE_CACHE_RETENTION`) is sent to OpenAI as `prompt_cache_retention`, unchecked; OpenAI accepts `in_memory` and `24h`. Unset, nothing is sent and OpenAI's default applies. Which requests carry it is in [providers](providers.md#prompt-caching).
+
 ## Credentials
 
 Credentials come only from the environment and are never config keys. The default provider reads `OPENAI_API_KEY`. A provider in the model registry names the variable that holds its key with `api_key_env`. An `api_key` written in the file is reported as an unknown key and has no effect. midge never logs a key, and logs a `base_url` as its hostname only, since a URL can carry credentials in its userinfo.

@@ -29,6 +29,7 @@ from midge.providers import Capabilities
 from midge.providers.openai_compat import (
     CoolOff,
     OpenAIProvider,
+    cache_fields,
     encode_body,
     encode_messages,
 )
@@ -155,6 +156,50 @@ def test_reasoning_effort_is_a_top_level_field() -> None:
         reasoning_effort="low",
     )
     assert body["reasoning_effort"] == "low"
+
+
+def _encoded(provider: OpenAIProvider, **kw: Any) -> dict[str, Any]:
+    return provider.encode(messages=[], model="m", tools=None, system=None, **kw)
+
+
+@pytest.mark.parametrize("base_url", [None, "https://api.openai.com/v1"])
+def test_openai_itself_gets_the_cache_key_and_retention(base_url: str | None) -> None:
+    body = _encoded(_provider(base_url=base_url), session_id="s1", cache_retention="24h")
+    assert body["prompt_cache_key"] == "s1"
+    assert body["prompt_cache_retention"] == "24h"
+
+
+@pytest.mark.parametrize(
+    "base_url", ["http://localhost:11434/v1", "https://api.openai.com.example/v1"]
+)
+def test_another_server_gets_no_cache_fields(base_url: str) -> None:
+    body = _encoded(_provider(base_url=base_url), session_id="s1", cache_retention="24h")
+    assert "prompt_cache_key" not in body
+    assert "prompt_cache_retention" not in body
+
+
+def test_no_session_and_no_retention_send_nothing() -> None:
+    body = _encoded(_provider())
+    assert "prompt_cache_key" not in body
+    assert "prompt_cache_retention" not in body
+
+
+def test_a_cache_key_from_a_hook_wins() -> None:
+    body = _encoded(_provider(), session_id="s1", prompt_cache_key="mine")
+    assert body["prompt_cache_key"] == "mine"
+
+
+def test_a_long_session_id_is_cut_to_64_and_stays_distinct() -> None:
+    parent = "p" * 60
+    a = cache_fields(f"{parent}/call_a", None)["prompt_cache_key"]
+    b = cache_fields(f"{parent}/call_b", None)["prompt_cache_key"]
+    assert len(a) == len(b) == 64
+    assert a.startswith(parent[:40])
+    assert a != b
+
+
+def test_a_short_session_id_is_sent_unchanged() -> None:
+    assert cache_fields("x" * 64, None) == {"prompt_cache_key": "x" * 64}
 
 
 def test_tools_are_wrapped_as_functions() -> None:

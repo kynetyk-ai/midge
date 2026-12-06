@@ -9,12 +9,14 @@ which inherits this class's error handling.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import openai
 
@@ -165,6 +167,27 @@ def _requested_model(exc: openai.APIStatusError) -> str | None:
 
 # --- request encoding -----------------------------------------------------
 
+_CACHE_KEY_MAX = 64
+
+
+def cache_fields(session_id: str | None, retention: str | None) -> dict[str, Any]:
+    """OpenAI's prompt-cache fields: a routing key per session, and retention."""
+    fields: dict[str, Any] = {}
+    if session_id:
+        fields["prompt_cache_key"] = _cache_key(session_id)
+    if retention:
+        fields["prompt_cache_retention"] = retention
+    return fields
+
+
+def _cache_key(session_id: str) -> str:
+    # OpenAI caps the key at 64 characters. A plain cut would give every nested
+    # sub-agent under one long id the same key, so the tail is a hash instead.
+    if len(session_id) <= _CACHE_KEY_MAX:
+        return session_id
+    digest = hashlib.sha256(session_id.encode()).hexdigest()[:16]
+    return f"{session_id[: _CACHE_KEY_MAX - len(digest) - 1]}-{digest}"
+
 
 def _user_content(blocks: list[TextContent | ImageContent]) -> list[dict[str, Any]]:
     parts: list[dict[str, Any]] = []
@@ -295,6 +318,10 @@ class OpenAIProvider:
         self._needs_key_but_has_none = not key and (
             base_url is None or "api.openai.com" in base_url
         )
+        # Other chat-completions servers may reject fields they do not know.
+        self._sends_cache_fields = base_url is None or (
+            urlparse(base_url).hostname == "api.openai.com"
+        )
         self._client = openai.AsyncOpenAI(
             # A local server needs no credential but the SDK insists on one.
             api_key=key or "not-needed",
@@ -311,8 +338,12 @@ class OpenAIProvider:
         model: str,
         tools: list[dict[str, Any]] | None,
         system: str | None,
+        session_id: str | None = None,
+        cache_retention: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
+        if self._sends_cache_fields:
+            kwargs = {**cache_fields(session_id, cache_retention), **kwargs}
         return encode_body(
             messages=messages,
             model=model,
@@ -407,4 +438,4 @@ register(
 )
 
 
-__all__ = ["OpenAIProvider", "encode_body", "encode_messages"]
+__all__ = ["OpenAIProvider", "cache_fields", "encode_body", "encode_messages"]

@@ -34,7 +34,7 @@ from midge.messages import (
     UserMessage,
 )
 from midge.providers.base import Capabilities, Delta, ToolCallFragment, register
-from midge.providers.openai_compat import OpenAIProvider
+from midge.providers.openai_compat import OpenAIProvider, cache_fields
 
 OUTPUT_KEY = "openai_responses_output"
 
@@ -176,8 +176,11 @@ class OpenAIResponsesProvider(OpenAIProvider):
         model: str,
         tools: list[dict[str, Any]] | None,
         system: str | None,
+        session_id: str | None = None,
+        cache_retention: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
+        kwargs = {**cache_fields(session_id, cache_retention), **kwargs}
         return encode_body(messages=messages, model=model, tools=tools, system=system, **kwargs)
 
     def open(self, body: dict[str, Any]) -> Any:
