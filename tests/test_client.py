@@ -835,3 +835,20 @@ async def test_an_explicit_reasoning_effort_beats_the_configured_one(
     client, provider = _routed(monkeypatch, {"m": ModelOptions(reasoning_effort="low")})
     await _collect(client.stream(messages=USER, model="m", reasoning_effort="high"))
     assert provider.bodies[0]["reasoning_effort"] == "high"
+
+
+async def test_a_models_max_output_tokens_is_sent_with_its_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, provider = _routed(monkeypatch, {"m": ModelOptions(max_output_tokens=64)})
+    await _collect(client.stream(messages=USER, model="m"))
+    assert provider.bodies[0]["max_tokens"] == 64
+    assert "reasoning_effort" not in provider.bodies[0]
+
+
+async def test_an_explicit_max_output_tokens_beats_the_configured_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, provider = _routed(monkeypatch, {"m": ModelOptions(max_output_tokens=64)})
+    await _collect(client.stream(messages=USER, model="m", max_output_tokens=8))
+    assert provider.bodies[0]["max_tokens"] == 8

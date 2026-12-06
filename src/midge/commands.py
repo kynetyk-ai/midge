@@ -402,6 +402,7 @@ class Controls:
                 # which is not the same as a model named as the empty string.
                 "model": p.model or None,
                 "reasoning_effort": p.reasoning_effort,
+                "max_output_tokens": p.max_output_tokens,
                 "tools": sorted(p.tools),
                 "hooks": list(p.hooks),
                 "prompt": p.prompt,
@@ -897,6 +898,7 @@ class Controls:
         self.agent.system_prompt = self.compose_prompt()
         self.agent.model = model
         self.agent.reasoning_effort = profile.reasoning_effort
+        self.agent.max_output_tokens = profile.max_output_tokens
         # Projection, not re-discovery: which sources are loaded never changes,
         # so an embedder's deliberately restricted registry cannot be widened by
         # a switch. Same shape `_child_registry` uses for a sub-agent.
