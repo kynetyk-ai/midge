@@ -84,6 +84,26 @@ process — so `echo … | docker exec -i` would run one command and kill the
 server. The entrypoint holds the FIFO open with `sleep infinity` so the
 last-writer-closed condition never arrives. Output goes to a file rather than a
 second FIFO, so reads come from a byte offset and nothing is lost between calls.
+A read consumes only complete lines, so a frame midge is still writing is read
+whole next time. `read_new(until=...)` stops on a frame `type`, or on a predicate
+over the parsed frame (`call` waits for the `response` carrying its `id`).
+
+That is not the transport a client uses: midge takes the blocking-file writer
+and is only ever stopped by SIGTERM. `MIDGE_E2E_TRANSPORT=pipe` makes the same
+entrypoint leave midge on the caller's `docker run -i` stdio instead.
+`scenarios/rpc_pipe_transport.py` uses it to check the pipe writer, backpressure
+from a client that stops reading, and shutdown on stdin EOF, with no model spend:
+
+```bash
+python3 e2e/scenarios/rpc_pipe_transport.py      # its own container, midge-e2e-pipe
+```
+
+## PID 1
+
+Both entrypoints run midge under `tini`, which reaps processes the `bash` tool
+backgrounds and abandons and forwards `docker stop`'s SIGTERM to midge.
+`scenarios/orphan_reaping.py` has the model orphan a process and checks `ps` for
+zombies afterwards. A scenario that passes `--entrypoint midge` bypasses tini.
 
 ## What is inside
 
@@ -93,7 +113,7 @@ second FIFO, so reads come from a byte offset and nothing is lost between calls.
 | `/work/.midge/config.toml` | small limits, so timeouts and compaction are reachable |
 | `/opt/midge/examples` | midge's shipped extensions, loaded per scenario |
 | `/opt/e2e/skills` | the e2e tests' own skill, for toybox rather than midge |
-| `/run/midge/{in,out,err,midge.log}` | the control channel and the evidence |
+| `/run/midge/{in,out,err,midge.log}` | the control channel and the evidence (`in` and `out` only in FIFO mode) |
 
 `OPENAI_API_KEY` arrives via `--env-file .env` at run time. Nothing in `src/`
 reads a `.env`, so baking one into the image would do nothing.

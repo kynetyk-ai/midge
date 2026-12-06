@@ -26,4 +26,4 @@ if [ ! -d .git ]; then
     git commit -qm "toybox: initial commit"
 fi
 
-exec midge "$@"
+exec tini -- midge "$@"

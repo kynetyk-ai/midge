@@ -34,6 +34,7 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 IMAGE = "midge-test"
@@ -117,52 +118,81 @@ def send_raw(line: str) -> None:
     _docker("exec", "-i", CONTAINER, "sh", "-c", f"cat >> {RUN}/in", stdin=line + "\n")
 
 
-def read_new(timeout: float = 0.0, until: str | None = None) -> list[dict | str]:
+Frame = dict | str
+Until = str | Callable[[dict], bool] | None
+
+
+def split_frames(raw: bytes) -> tuple[list[Frame], int]:
+    """Parse the complete lines in `raw`; return the frames and the bytes they span.
+
+    A trailing partial line is left unconsumed, so the next read sees it whole.
+    Splitting on b"\\n" before decoding means a cut inside a multi-byte character
+    cannot happen, and a U+2028 inside a JSON string does not split a frame.
+    A line that is not JSON is returned as a string rather than being dropped:
+    if midge ever writes something unparseable to the protocol stream, that is
+    the finding.
+    """
+    end = raw.rfind(b"\n") + 1
+    frames: list[Frame] = []
+    for chunk in raw[:end].split(b"\n"):
+        line = chunk.decode("utf-8", errors="replace")
+        if not line.strip():
+            continue
+        try:
+            frames.append(json.loads(line))
+        except json.JSONDecodeError:
+            frames.append(line)
+    return frames, end
+
+
+def matches(frame: Frame, until: Until) -> bool:
+    """`until` is a frame `type`, or a predicate over a parsed frame."""
+    if until is None or not isinstance(frame, dict):
+        return False
+    if callable(until):
+        return until(frame)
+    return frame.get("type") == until
+
+
+def read_new(timeout: float = 0.0, until: Until = None) -> list[Frame]:
     """Frames appended since the last read.
 
-    `until` is a substring; polling stops as soon as a line containing it
-    arrives. A line that is not JSON is returned as a string rather than being
-    dropped — if midge ever writes something unparseable to the protocol
-    stream, that is the finding.
+    Polling stops as soon as a frame matching `until` arrives, or at `timeout`.
     """
     _require_running()
     deadline = time.monotonic() + timeout
-    frames: list[dict | str] = []
+    frames: list[Frame] = []
     start = _offset()
     while True:
-        raw = _docker(
-            "exec", CONTAINER, "sh", "-c", f"tail -c +{start} {RUN}/out", check=False
-        )
-        if raw:
-            consumed = len(raw.encode("utf-8"))
-            for line in raw.splitlines():
-                if not line.strip():
-                    continue
-                try:
-                    frames.append(json.loads(line))
-                except json.JSONDecodeError:
-                    frames.append(line)
+        raw = subprocess.run(
+            ["docker", "exec", CONTAINER, "sh", "-c", f"tail -c +{start} {RUN}/out"],
+            capture_output=True,
+        ).stdout
+        new, consumed = split_frames(raw)
+        if consumed:
+            frames += new
             start += consumed
             _set_offset(start)
-        if until is not None and any(until in json.dumps(f) for f in frames):
+        if any(matches(f, until) for f in new):
             return frames
         if time.monotonic() >= deadline:
             return frames
         time.sleep(0.25)
 
 
+def response_to(cmd_id: str) -> Callable[[dict], bool]:
+    return lambda f: f.get("type") == "response" and f.get("id") == cmd_id
+
+
 def call(command: str, params: dict, timeout: float = 30.0) -> dict | None:
     """Send one command and return the response correlated by `id`."""
     cmd_id = f"h{int(time.monotonic() * 1000) % 100000}"
     send_raw(json.dumps({"id": cmd_id, "type": command, **params}))
-    frames = read_new(timeout=timeout, until=f'"{cmd_id}"')
-    for f in frames:
-        if isinstance(f, dict) and f.get("id") == cmd_id:
-            return f
-    return None
+    frames = read_new(timeout=timeout, until=response_to(cmd_id))
+    return next((f for f in frames if isinstance(f, dict) and response_to(cmd_id)(f)), None)
 
 
-def prompt(text: str, timeout: float = 180.0) -> list[dict | str]:
+def prompt(text: str, timeout: float = 180.0) -> list[Frame]:
     """Send a prompt and read until the turn settles."""
     send_raw(json.dumps({"id": "p1", "type": "prompt", "message": text}))
     return read_new(timeout=timeout, until="agent_settled")
