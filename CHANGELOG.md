@@ -12,6 +12,7 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 
 ### Added
 
+- Diagnostics over RPC: whatever midge declines, drops or degrades (a profile naming an unknown tool, an extension that fails to import, a skill without frontmatter, a resumed session's unavailable model, a failing hook handler, …) is reported as `{event, severity, scope, fields}`. `get_diagnostics` returns startup diagnostics and the latest reload's; each one reported after `ready` is pushed as a `diagnostic` frame. Stderr output is unchanged. `MidgeClient.get_diagnostics()`. See `docs/diagnostics.md` (#211).
 - RPC into a Docker Sandbox over `sbx exec -i`, documented in `docs/running.md` and checked by `e2e/scenarios/sandbox_rpc.py`.
 - `MidgeClient(max_frame_bytes=...)` and `MidgeClient.stderr_tail()`.
 - `reasoning_effort` in a `[models.*]` entry, sent with every request for that model (#192).

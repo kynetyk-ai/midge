@@ -24,6 +24,7 @@ from midge.client import Client
 from midge.commands import Controls
 from midge.config import Config
 from midge.config import emit as emit_config_diagnostics
+from midge.diagnostics import Diagnostics, report
 from midge.extensions import (
     builtin_sources,
     default_extension_dir,
@@ -182,19 +183,18 @@ def resume_identity(
     recorded = session.model
     if configured_explicitly:
         if recorded != configured:
-            _logger.warning(
-                "resume_model_overridden recorded=%s using=%s", recorded, configured
-            )
+            report(_logger, "resume_model_overridden", recorded=recorded, using=configured)
         return configured, durable
     if registry and recorded not in registry:
         # A warning rather than the refusal an operator-named model gets: they
         # did not choose this one this run, so blocking startup would strand
         # the session on a model id that has simply been retired.
-        _logger.warning(
-            "resume_model_unregistered recorded=%s using=%s registered=%s",
-            recorded,
-            configured,
-            ",".join(registry.names()),
+        report(
+            _logger,
+            "resume_model_unregistered",
+            recorded=recorded,
+            using=configured,
+            registered=",".join(registry.names()),
         )
         return configured, durable
     return recorded, durable
@@ -202,6 +202,10 @@ def resume_identity(
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
+    # Bound before anything can report, so startup diagnostics are retained for
+    # `get_diagnostics`; a client connects only after they have happened.
+    sink = Diagnostics()
+    sink.bind()
     # Config is parsed before logging is configured, because the log level is one
     # of the things it resolves. `load` therefore logs nothing and hands back
     # diagnostics, which are emitted as soon as there is somewhere to put them.
@@ -294,14 +298,16 @@ def main(argv: list[str] | None = None) -> None:
         # Contradictory, so say which won rather than silently picking. Same
         # treatment `Config.load` gives `[providers.*]` colliding with the
         # singular `provider`.
-        _logger.warning("session_flags_conflict ignoring=--session in_favour_of=--no-session")
+        report(
+            _logger, "session_flags_conflict", ignoring="--session", in_favour_of="--no-session"
+        )
     requested = None if args.no_session else args.session
     if args.resume_latest:
         latest = max(
             list_sessions(config.session.dir), key=lambda s: s.modified, default=None
         )
         if latest is None:
-            _logger.warning("continue_nothing_to_resume dir=%s", config.session.dir or "-")
+            report(_logger, "continue_nothing_to_resume", dir=config.session.dir or "-")
         else:
             requested = latest.path
             _logger.info("continue_resuming session=%s", latest.path)
@@ -349,10 +355,11 @@ def main(argv: list[str] | None = None) -> None:
     # deliberate named identity, not an incidental setting.
     recorded = session.profile if session is not None else None
     if recorded is not None and recorded not in profiles:
-        _logger.warning(
-            "resume_profile_unavailable profile=%s using=%s",
-            recorded,
-            "the recorded prompt and model",
+        report(
+            _logger,
+            "resume_profile_unavailable",
+            profile=recorded,
+            using="the recorded prompt and model",
         )
         recorded = None
     selected = args.profile or recorded or config.default_profile
@@ -458,6 +465,7 @@ def main(argv: list[str] | None = None) -> None:
 
     session_path = str(session_file) if session_file is not None else None
 
+    sink.scope = "runtime"
     # Built once, whichever front-end runs. The two modes differ in how a human
     # or a client reaches the agent, not in what reaching it can do.
     controls = Controls(
@@ -486,6 +494,7 @@ def main(argv: list[str] | None = None) -> None:
         # The startup profile narrowed `registry`; a later switch projects from
         # everything loaded.
         discovered_tools=discovered_tools,
+        diagnostics=sink,
     )
 
     async def _start() -> None:

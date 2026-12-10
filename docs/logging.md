@@ -59,6 +59,10 @@ with a `snake_case` event name followed by `key=value` pairs:
 Occurrences of an event can be counted with `grep -c <event>`. Tests match on event names, so
 renaming one is an interface change.
 
+A warning that says midge declined, dropped or degraded something it was given is reported with
+`diagnostics.report` rather than `_logger.warning`. It logs the same line and also reaches RPC
+clients; see [diagnostics](diagnostics.md).
+
 Levels: **ERROR** the operation failed; **WARNING** degraded but continuing; **INFO** the
 operational narrative; **DEBUG** why it did that.
 

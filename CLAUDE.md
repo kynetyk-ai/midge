@@ -165,6 +165,7 @@ src/midge/subagents.py # @subagent → spawn_* tools that run nested agents
 src/midge/profiles.py # Profile discovery + validation; applying one is `use_profile`
 src/midge/config.py   # .midge/config.toml → Config (entrypoints only)
 src/midge/logs.py     # logging configuration (entrypoints only)
+src/midge/diagnostics.py # report(): what midge declined or degraded, logged and sent to RPC clients
 src/midge/hooks.py    # lifecycle events + handler registry
 src/midge/commands.py # Controls + BUILTIN_COMMANDS — what both front-ends call
 src/midge/rpc/        # JSON-on-stdio front-end: wire / server / transport

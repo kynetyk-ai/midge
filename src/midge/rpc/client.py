@@ -264,6 +264,10 @@ class MidgeClient:
         """Open an existing session at the given path."""
         return self.request("open_session", path=path)
 
+    def get_diagnostics(self) -> list[dict[str, Any]]:
+        """Return the retained diagnostics: startup's and the latest reload's."""
+        return self.request("get_diagnostics")["diagnostics"]
+
     def list_sessions(self, roots_only: bool = True) -> list[dict[str, Any]]:
         """List available sessions."""
         data = self.request("list_sessions", roots_only=roots_only)

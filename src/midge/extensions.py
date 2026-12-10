@@ -24,6 +24,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from midge.diagnostics import report
 from midge.hooks import Hooks
 from midge.profiles import Profile, ProfileSet
 from midge.tools import Tool, ToolRegistry
@@ -51,7 +52,13 @@ def keep_builtins(registry: ToolRegistry, builtin: bool | tuple[str, ...]) -> To
 
     names = {t.name for t in vars(coding).values() if isinstance(t, Tool)}
     for unknown in sorted(set(builtin) - names):
-        _logger.warning("tools_builtin_unknown name=%s known=%s", unknown, ",".join(sorted(names)))
+        report(
+            _logger,
+            "tools_builtin_unknown",
+            severity="error",
+            name=unknown,
+            known=",".join(sorted(names)),
+        )
     return ToolRegistry([t for t in registry if t.name not in names or t.name in builtin])
 
 _logger = logging.getLogger(__name__)
@@ -94,11 +101,13 @@ def load_extensions(
             try:
                 module = _import_file(f)
             except Exception as e:
-                _logger.warning(
-                    "extension_import_failed path=%s error=%s",
-                    f,
-                    type(e).__name__,
+                report(
+                    _logger,
+                    "extension_import_failed",
+                    severity="error",
                     exc_info=e,
+                    path=f,
+                    error=type(e).__name__,
                 )
                 continue
             # Extensions log under the same `midge` root, so one env var covers
@@ -108,18 +117,20 @@ def load_extensions(
                 setattr(module, "log", logging.getLogger(f"midge.ext.{f.stem}"))  # noqa: B010
             for t in _extract_tools(module):
                 if t.name in registry:
-                    _logger.warning("tool_name_shadowed tool=%s path=%s", t.name, f)
+                    report(_logger, "tool_name_shadowed", severity="error", tool=t.name, path=f)
                     continue
                 registry.add(t)
                 _logger.debug("tool_registered tool=%s path=%s", t.name, f)
             if profiles is not None:
                 for p in _extract_profiles(module):
                     if p.name in profiles:
-                        _logger.warning(
-                            "profile_name_shadowed name=%s path=%s winner=%s",
-                            p.name,
-                            f,
-                            profiles.path_of(p.name) or "-",
+                        report(
+                            _logger,
+                            "profile_name_shadowed",
+                            severity="error",
+                            name=p.name,
+                            path=f,
+                            winner=profiles.path_of(p.name) or "-",
                         )
                         continue
                     profiles.add(p, path=f)
@@ -153,11 +164,13 @@ def _register_hooks(module: ModuleType, path: Path, hooks: Hooks) -> None:
     try:
         fn(scoped)
     except Exception as e:
-        _logger.warning(
-            "extension_register_hooks_failed path=%s error=%s",
-            path,
-            type(e).__name__,
+        report(
+            _logger,
+            "extension_register_hooks_failed",
+            severity="error",
             exc_info=e,
+            path=path,
+            error=type(e).__name__,
         )
 
 
@@ -191,7 +204,7 @@ def _files_for(path: Path) -> list[Path] | None:
         return [path] if _is_extension_file(path) else []
     if path.is_dir():
         return sorted(p for p in path.iterdir() if _is_extension_file(p))
-    _logger.warning("extension_source_not_found path=%s", path)
+    report(_logger, "extension_source_not_found", severity="error", path=path)
     return None
 
 

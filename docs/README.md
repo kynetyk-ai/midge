@@ -18,6 +18,7 @@ Start with [architecture](architecture.md) for how the pieces fit and an order f
 | [compaction](compaction.md) | Summarizing old turns to stay within the context window |
 | [config](config.md) | `.midge/config.toml`, precedence, credentials, the model registry tables |
 | [logging](logging.md) | Log configuration and the message format |
+| [diagnostics](diagnostics.md) | What midge declined, dropped or degraded, reported to RPC clients |
 | [rpc](rpc.md) | The JSON-on-stdio wire contract |
 
 ## Guides

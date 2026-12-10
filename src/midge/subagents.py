@@ -337,6 +337,7 @@ def validate(
                         "model": spec.model,
                         "registered": ",".join(models.names()),
                     },
+                    "error",
                 )
             )
             continue
@@ -347,6 +348,7 @@ def validate(
                 Diagnostic(
                     "subagent_reasoning_effort_invalid",
                     {"agent": spec.name, "value": repr(effort)},
+                    "error",
                 )
             )
             continue
@@ -357,6 +359,7 @@ def validate(
                 Diagnostic(
                     "subagent_max_output_tokens_invalid",
                     {"agent": spec.name, "value": repr(cap)},
+                    "error",
                 )
             )
             continue

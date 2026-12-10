@@ -26,6 +26,7 @@ import sys
 from urllib.parse import urlsplit
 
 from midge.config import DEFAULT_PAYLOAD_CHARS, LogConfig
+from midge.diagnostics import report
 
 _FORMAT = "%(asctime)s %(levelname)-7s %(name)s %(message)s"
 
@@ -88,13 +89,14 @@ def configure(
 
     for key, value in (("log.level", bad_level), ("log.openai_level", bad_openai)):
         if value is not None:
-            _logger.warning("log_level_invalid key=%s value=%r using=WARNING", key, value)
+            report(_logger, "log_level_invalid", key=key, value=repr(value), using="WARNING")
     if file_error is not None:
-        _logger.warning(
-            "log_file_unusable path=%s using=%s",
-            log.file,
-            type(handler).__name__,
+        report(
+            _logger,
+            "log_file_unusable",
             exc_info=file_error,
+            path=log.file,
+            using=type(handler).__name__,
         )
 
 

@@ -53,6 +53,7 @@ from typing import IO, Any, Literal
 
 from pydantic import BaseModel, TypeAdapter
 
+from midge.diagnostics import report
 from midge.messages import Message, make_summary_message
 
 # 2 added the `clear` and `session_info` records. Bumped for `clear`
@@ -316,15 +317,17 @@ def _scan(path: str | Path) -> tuple[_Scan, float] | None:
         with p.open("r", encoding="utf-8") as f:
             first = f.readline()
             if not first.strip():
-                _logger.warning("session_scan_empty path=%s", p)
+                report(_logger, "session_scan_empty", severity="error", path=p)
                 return None
             raw = json.loads(first)
             if raw.get("type") != "header":
-                _logger.warning("session_scan_headerless path=%s", p)
+                report(_logger, "session_scan_headerless", severity="error", path=p)
                 return None
             version = raw.get("version")
             if not isinstance(version, int) or version > VERSION:
-                _logger.warning("session_scan_version path=%s version=%s", p, version)
+                report(
+                    _logger, "session_scan_version", severity="error", path=p, version=version
+                )
                 return None
             header = SessionHeader.model_validate(raw)
 
@@ -346,7 +349,7 @@ def _scan(path: str | Path) -> tuple[_Scan, float] | None:
                 if record is not None:
                     records.append(record)
     except (OSError, ValueError) as e:
-        _logger.warning("session_scan_unreadable path=%s error=%s", p, e)
+        report(_logger, "session_scan_unreadable", severity="error", path=p, error=e)
         return None
     return _Scan(header=header, records=records, messages=messages), modified
 
@@ -467,7 +470,7 @@ def read_transcript(path: str | Path) -> tuple[SessionHeader, list[TranscriptEnt
             # leaves a partial final line. Dropping it recovers the session;
             # a corrupt line anywhere else is real damage and still raises.
             if i == len(lines) - 1:
-                _logger.warning("session_trailing_line_truncated path=%s line=%d", p, i + 1)
+                report(_logger, "session_trailing_line_truncated", path=p, line=i + 1)
                 break
             raise
         if raw.get("type") == "message":
@@ -475,8 +478,12 @@ def read_transcript(path: str | Path) -> tuple[SessionHeader, list[TranscriptEnt
             continue
         record = decode_record(raw)
         if record is None:
-            _logger.warning(
-                "session_unknown_entry_type type=%r path=%s", raw.get("type"), p
+            report(
+                _logger,
+                "session_unknown_entry_type",
+                severity="error",
+                type=repr(raw.get("type")),
+                path=p,
             )
             continue
         entries.append(record)

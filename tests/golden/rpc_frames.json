@@ -84,6 +84,20 @@
     "type": "response"
   },
   {
+    "command": "get_diagnostics",
+    "data": [
+      "diagnostics"
+    ],
+    "keys": [
+      "command",
+      "data",
+      "id",
+      "success",
+      "type"
+    ],
+    "type": "response"
+  },
+  {
     "command": "get_last_assistant_text",
     "data": [
       "text"
@@ -411,6 +425,16 @@
       "type"
     ],
     "type": "assistant_text_delta"
+  },
+  {
+    "keys": [
+      "event",
+      "fields",
+      "scope",
+      "severity",
+      "type"
+    ],
+    "type": "diagnostic"
   },
   {
     "keys": [

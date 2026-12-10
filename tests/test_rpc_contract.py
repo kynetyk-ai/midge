@@ -85,12 +85,17 @@ async def _session_frames(tmp_path: Path) -> list[dict[str, Any]]:
     agent = Agent(client=client, model="m", tools=ToolRegistry([echo, ask]))
     agent.history = _long_history()
     session = Session.new(tmp_path / "s.jsonl", model="m")
+    # A skill the `reload` below drops, so it pushes a `diagnostic` frame.
+    broken_skill = tmp_path / "skills" / "broken" / "SKILL.md"
+    broken_skill.parent.mkdir(parents=True)
+    broken_skill.write_text("no frontmatter\n")
     server = RpcServer(
         agent,
         session=session,
         compaction_threshold=1,
         compaction_keep_recent=120,
         session_dir=tmp_path,
+        skill_sources=[tmp_path / "skills"],
     )
 
     lines: asyncio.Queue[bytes] = asyncio.Queue()
@@ -123,7 +128,7 @@ async def _session_frames(tmp_path: Path) -> list[dict[str, Any]]:
     # Every read, and the controls that are safe to run in a row.
     reads = [
         "get_state", "get_commands", "get_messages", "get_last_assistant_text",
-        "get_system_prompt", "get_profiles", "list_sessions",
+        "get_system_prompt", "get_profiles", "get_diagnostics", "list_sessions",
     ]
     for i, name in enumerate(reads):
         await send({"id": f"r{i}", "type": name})
