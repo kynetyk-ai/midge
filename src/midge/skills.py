@@ -34,7 +34,7 @@ from xml.sax.saxutils import escape
 import yaml
 
 from midge.config import DEFAULT_SYSTEM_SKILL_DIR
-from midge.diagnostics import report
+from midge.diagnostics import failure, report
 from midge.messages import UserMessage
 
 if TYPE_CHECKING:
@@ -112,6 +112,7 @@ def load_skills(sources: Iterable[Path | str]) -> list[Skill]:
                     name=skill.name,
                     path=skill.path,
                     winner=existing.path,
+                    skill=skill.name,
                 )
                 continue
             skills[skill.name] = skill
@@ -233,13 +234,7 @@ def _walk(directory: Path, depth: int) -> list[Path]:
     try:
         entries = sorted(directory.iterdir())
     except OSError as e:
-        report(
-            _logger,
-            "skill_dir_unreadable",
-            severity="error",
-            path=directory,
-            error=type(e).__name__,
-        )
+        report(_logger, "skill_dir_unreadable", severity="error", path=directory, **failure(e))
         return []
 
     found: list[Path] = []
@@ -266,7 +261,7 @@ def _load_skill_file(path: Path) -> Skill | None:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        report(_logger, "skill_unreadable", severity="error", path=path, error=type(e).__name__)
+        report(_logger, "skill_unreadable", severity="error", path=path, **failure(e))
         return None
 
     raw_frontmatter, _ = _split_frontmatter(text)
@@ -277,7 +272,7 @@ def _load_skill_file(path: Path) -> Skill | None:
     try:
         parsed = yaml.safe_load(raw_frontmatter)
     except yaml.YAMLError as e:
-        report(_logger, "skill_frontmatter_invalid", severity="error", path=path, error=e)
+        report(_logger, "skill_frontmatter_invalid", severity="error", path=path, **failure(e))
         return None
     if not isinstance(parsed, dict):
         report(_logger, "skill_frontmatter_not_mapping", severity="error", path=path)
@@ -326,13 +321,15 @@ def _warn_about_name(path: Path, name: str) -> None:
     # is hostile to skill directories shared between harnesses, so it is not
     # enforced here — pi dropped it for the same reason.
     if len(name) > _MAX_NAME:
-        report(_logger, "skill_name_too_long", path=path, chars=len(name), max=_MAX_NAME)
+        report(
+            _logger, "skill_name_too_long", path=path, chars=len(name), max=_MAX_NAME, skill=name
+        )
     if not _NAME_RE.match(name):
-        report(_logger, "skill_name_bad_charset", path=path, name=name)
+        report(_logger, "skill_name_bad_charset", path=path, name=name, skill=name)
     if name.startswith("-") or name.endswith("-"):
-        report(_logger, "skill_name_edge_hyphen", path=path, name=name)
+        report(_logger, "skill_name_edge_hyphen", path=path, name=name, skill=name)
     if "--" in name:
-        report(_logger, "skill_name_double_hyphen", path=path, name=name)
+        report(_logger, "skill_name_double_hyphen", path=path, name=name, skill=name)
 
 
 __all__ = [

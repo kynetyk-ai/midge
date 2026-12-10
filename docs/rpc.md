@@ -129,7 +129,7 @@ response.
 | `get_system_prompt` | — | `prompt` (what the model sees), `base` (the operator's part), `appended` (what extensions and skills add) |
 | `get_commands` | — | `commands`: `[{name, source, invoke, description, parameters}]`. `parameters` is JSON Schema — **the machine-readable version of these tables**, including enums for `set_model` and `use_profile` |
 | `get_profiles` | — | `active`, `profiles`: `[{name, description, model, reasoning_effort, max_output_tokens, tools, hooks, prompt, source}]` |
-| `get_diagnostics` | — | `diagnostics`: `[{event, severity, scope, fields}]`, every startup diagnostic and those of the latest `reload`, in the order reported. See [Diagnostics](#diagnostics) |
+| `get_diagnostics` | — | `diagnostics`: `[{event, severity, scope, fields}]`, those that still describe the current state: startup's, with each `reload` target's replaced by its latest load. See [Diagnostics](#diagnostics) |
 | `list_sessions` | `roots_only` (bool, default true) | `sessions`: `[{path, name, created_at, model, messages, modified, current}]` |
 
 In `get_commands`, `invoke: "command"` means send `{"type": name, …}` with `parameters` as keys of
@@ -249,10 +249,12 @@ the `id` of a `tool_call_end` frame, or of a sub-agent's call when a sub-agent's
 
 | Frame | Fields | When |
 |---|---|---|
-| `diagnostic` | `event`, `severity` (`error` or `warning`), `scope` (`reload` or `runtime`), `fields` (object of strings) | midge declined, dropped or degraded something it was configured or asked to use |
+| `diagnostic` | `event`, `severity` (`error` or `warning`), `scope` (`reload` or `runtime`), `fields` (object of strings); `agent` when a sub-agent reported it | midge declined, dropped or degraded something it was configured or asked to use |
 
-A diagnostic reported before `ready` (at startup) is not pushed; `get_diagnostics` returns it. The
-events, the severity rule and the conventional field names are in [diagnostics](diagnostics.md).
+A diagnostic reported before `ready` (at startup) is not pushed; `get_diagnostics` returns it. A
+refusal that stops startup, such as an invalid `--profile`, exits before `ready` with the reason on
+stderr. The events, the severity rule, the conventional field names and what is retained are in
+[diagnostics](diagnostics.md).
 
 ### From a sub-agent
 

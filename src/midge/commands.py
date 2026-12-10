@@ -70,6 +70,7 @@ from midge.profiles import Profile, ProfileSet
 from midge.profiles import validate as validate_profiles
 from midge.skills import Skill, load_skills, path_reader, skill_message, skills_prompt
 from midge.subagents import bind_subagents
+from midge.subagents import validate as validate_subagents
 from midge.tools import ToolRegistry
 
 _logger = logging.getLogger(__name__)
@@ -773,6 +774,8 @@ class Controls:
                 recorded=recorded,
                 running=self.agent.model,
                 path=path,
+                model=recorded,
+                session=path,
             )
         self.agent.history = list(opened.messages)
         if opened.system_prompt:
@@ -1020,9 +1023,11 @@ class Controls:
 
         with self.diagnostics.reloading():
             if "extensions" in chosen:
-                await self._reload_extensions()
+                with self.diagnostics.loading("extensions"):
+                    await self._reload_extensions()
             if "skills" in chosen:
-                self._reload_skills()
+                with self.diagnostics.loading("skills"):
+                    self._reload_skills()
         # After both, so an extensions reload that added or removed `read` is
         # reflected even when only extensions were asked for.
         self.agent.system_prompt = self.compose_prompt()
@@ -1057,7 +1062,9 @@ class Controls:
         )
         registry = keep_builtins(registry, self.builtin_tools)
         # After the load, so it validates against the tools and hooks that now
-        # exist rather than the ones that just went away.
+        # exist rather than the ones that just went away. Sub-agents first, as
+        # at startup: a profile may name a `spawn_*` tool that fails here.
+        emit_diagnostics(validate_subagents(registry, models=self.agent.client.registry))
         emit_diagnostics(
             validate_profiles(
                 profiles,

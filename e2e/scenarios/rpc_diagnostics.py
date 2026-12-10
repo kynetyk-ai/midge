@@ -3,7 +3,8 @@
 
     python3 e2e/scenarios/rpc_diagnostics.py
 
-No model spend: every probe is answerable without a turn.
+One short model turn, for the runtime frame; everything else is answerable
+without one.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import midgectl
 
 LATE = "/tmp/late-extensions"
+RAISING = "/opt/e2e/raising_hook"
 results: list[tuple[str, str, str]] = []
 
 
@@ -81,8 +83,37 @@ def check_reload() -> None:
     )
 
 
+def check_failing_hooks() -> None:
+    midgectl.up_quiet("--extension-dir", RAISING)
+    start = [d for d in diagnostics() if d["event"] == "hook_handler_failed"]
+    record(
+        "a session_start hook failure before ready is a startup diagnostic",
+        any(
+            d["scope"] == "startup"
+            and d["fields"].get("hook") == "raising_hook"
+            and d["fields"].get("message") == "session_start fixture failure"
+            for d in start
+        ),
+        json.dumps(start),
+    )
+    frames = midgectl.prompt("Reply with the single word: ok")
+    pushed = [f for f in frames if isinstance(f, dict) and f.get("type") == "diagnostic"]
+    settled = any(isinstance(f, dict) and f.get("type") == "agent_settled" for f in frames)
+    record(
+        "a turn_start hook failure during a real turn is pushed",
+        settled
+        and any(
+            f["event"] == "hook_handler_failed"
+            and f["scope"] == "runtime"
+            and f["fields"].get("message") == "turn_start fixture failure"
+            for f in pushed
+        ),
+        f"settled={settled} pushed={json.dumps(pushed)}",
+    )
+
+
 def main() -> int:
-    for check in (check_startup, check_reload):
+    for check in (check_startup, check_reload, check_failing_hooks):
         try:
             check()
         except Exception as e:

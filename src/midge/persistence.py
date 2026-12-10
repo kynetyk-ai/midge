@@ -317,17 +317,15 @@ def _scan(path: str | Path) -> tuple[_Scan, float] | None:
         with p.open("r", encoding="utf-8") as f:
             first = f.readline()
             if not first.strip():
-                report(_logger, "session_scan_empty", severity="error", path=p)
+                _logger.warning("session_scan_empty path=%s", p)
                 return None
             raw = json.loads(first)
             if raw.get("type") != "header":
-                report(_logger, "session_scan_headerless", severity="error", path=p)
+                _logger.warning("session_scan_headerless path=%s", p)
                 return None
             version = raw.get("version")
             if not isinstance(version, int) or version > VERSION:
-                report(
-                    _logger, "session_scan_version", severity="error", path=p, version=version
-                )
+                _logger.warning("session_scan_version path=%s version=%s", p, version)
                 return None
             header = SessionHeader.model_validate(raw)
 
@@ -349,7 +347,7 @@ def _scan(path: str | Path) -> tuple[_Scan, float] | None:
                 if record is not None:
                     records.append(record)
     except (OSError, ValueError) as e:
-        report(_logger, "session_scan_unreadable", severity="error", path=p, error=e)
+        _logger.warning("session_scan_unreadable path=%s error=%s", p, e)
         return None
     return _Scan(header=header, records=records, messages=messages), modified
 

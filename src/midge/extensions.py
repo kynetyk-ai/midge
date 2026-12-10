@@ -24,7 +24,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from midge.diagnostics import report
+from midge.diagnostics import failure, report
 from midge.hooks import Hooks
 from midge.profiles import Profile, ProfileSet
 from midge.tools import Tool, ToolRegistry
@@ -58,6 +58,7 @@ def keep_builtins(registry: ToolRegistry, builtin: bool | tuple[str, ...]) -> To
             severity="error",
             name=unknown,
             known=",".join(sorted(names)),
+            tool=unknown,
         )
     return ToolRegistry([t for t in registry if t.name not in names or t.name in builtin])
 
@@ -107,7 +108,7 @@ def load_extensions(
                     severity="error",
                     exc_info=e,
                     path=f,
-                    error=type(e).__name__,
+                    **failure(e),
                 )
                 continue
             # Extensions log under the same `midge` root, so one env var covers
@@ -131,6 +132,7 @@ def load_extensions(
                             name=p.name,
                             path=f,
                             winner=profiles.path_of(p.name) or "-",
+                            profile=p.name,
                         )
                         continue
                     profiles.add(p, path=f)
@@ -170,7 +172,7 @@ def _register_hooks(module: ModuleType, path: Path, hooks: Hooks) -> None:
             severity="error",
             exc_info=e,
             path=path,
-            error=type(e).__name__,
+            **failure(e),
         )
 
 

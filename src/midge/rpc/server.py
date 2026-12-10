@@ -198,6 +198,9 @@ class RpcServer:
             # First, before any command is read: a client learns what it is
             # talking to without having to ask, and can refuse a protocol it
             # does not know before sending anything.
+            # Startup ends here for the client: what was reported before
+            # `ready` is retained for `get_diagnostics`, what comes after is pushed.
+            self.controls.diagnostics.scope = "runtime"
             self._emit(
                 {"type": "ready", "protocol": PROTOCOL_VERSION, "midge": __version__}
             )

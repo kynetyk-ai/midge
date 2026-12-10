@@ -3035,12 +3035,16 @@ async def test_reload_pushes_diagnostics_before_its_response(tmp_path: Path) -> 
 
 
 async def test_startup_diagnostics_are_returned_not_pushed(tmp_path: Path) -> None:
+    """Startup lasts until `ready`, as in `cli.main`: a `session_start` hook that
+    fails after the server is built is still a startup diagnostic."""
     sink = Diagnostics()
+    agent = Agent(client=Client(), model="m")
+    controls = Controls(agent, diagnostics=sink)
     with sink.bound():
         report(logging.getLogger("midge.test"), "config_key_unknown", key="nope")
-    sink.scope = "runtime"
-    agent = Agent(client=Client(), model="m")
-    server = RpcServer(agent, controls=Controls(agent, diagnostics=sink))
+    server = RpcServer(agent, controls=controls)
+    with sink.bound():
+        report(logging.getLogger("midge.test"), "hook_handler_failed", hook="start")
     inbox, outbox = _Inbox(), _Outbox()
     task = asyncio.create_task(server.serve(read_line=inbox.read_line, write=outbox.write))
 
@@ -3048,14 +3052,11 @@ async def test_startup_diagnostics_are_returned_not_pushed(tmp_path: Path) -> No
 
     assert outbox.raw[0]["type"] == "ready"
     assert not any(f.get("type") == "diagnostic" for f in outbox.raw)
-    assert resp["data"]["diagnostics"] == [
-        {
-            "event": "config_key_unknown",
-            "severity": "warning",
-            "scope": "startup",
-            "fields": {"key": "nope"},
-        }
+    assert [(d["event"], d["scope"]) for d in resp["data"]["diagnostics"]] == [
+        ("config_key_unknown", "startup"),
+        ("hook_handler_failed", "startup"),
     ]
+    assert sink.scope == "runtime"
     inbox.close()
     await task
 
@@ -3074,8 +3075,8 @@ async def test_a_failing_hook_during_a_turn_is_pushed() -> None:
     await _run_to_completion(inbox, outbox)
 
     pushed = [f for f in outbox.lines if f.get("type") == "diagnostic"]
-    assert [(f["event"], f["scope"], f["fields"]) for f in pushed] == [
-        ("hook_handler_failed", "runtime", {"source": "/ext/bad.py", "error": "ValueError"})
+    assert [(f["event"], f["scope"], f["fields"]["message"]) for f in pushed] == [
+        ("hook_handler_failed", "runtime", "bad")
     ]
     inbox.close()
     await task

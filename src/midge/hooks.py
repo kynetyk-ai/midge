@@ -31,7 +31,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, Literal, TypeAlias, overload
 
-from midge.diagnostics import report
+from midge.diagnostics import failure, report
 from midge.messages import AssistantMessage, Message, ToolCall, UserContent, UserMessage
 
 _logger = logging.getLogger(__name__)
@@ -577,7 +577,9 @@ class Hooks:
                 "hook_handler_failed",
                 exc_info=e,
                 source=reg.source or "-",
-                error=type(e).__name__,
+                **failure(e),
+                hook=reg.name or "-",
+                path=reg.source or "-",
             )
             return None
 

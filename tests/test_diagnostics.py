@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,17 +12,18 @@ from midge.cli import resume_identity
 from midge.client import Client
 from midge.commands import Controls
 from midge.config import emit
-from midge.diagnostics import Diagnostic, Diagnostics, Reported, report
+from midge.diagnostics import Diagnostic, Diagnostics, Reported, current_agent, report
 from midge.extensions import load_extensions
 from midge.hooks import Context as ContextEvent
 from midge.hooks import ContextResult, Hooks
-from midge.persistence import Session
+from midge.persistence import Session, list_sessions
 from midge.profiles import ProfileSet
 from midge.profiles import validate as validate_profiles
 from midge.providers import ModelRegistry
 from midge.skills import load_skills
 
 _logger = logging.getLogger("midge.test_diagnostics")
+SRC = Path(__file__).resolve().parent.parent / "src" / "midge"
 
 
 @pytest.fixture
@@ -33,6 +35,9 @@ def sink() -> Iterator[Diagnostics]:
 
 def _events(sink: Diagnostics) -> list[str]:
     return [r.diagnostic.event for r in sink.retained()]
+
+
+# --- the reporter ---
 
 
 def test_report_logs_the_same_line_and_records(
@@ -60,34 +65,71 @@ def test_report_without_a_sink_only_logs(caplog: pytest.LogCaptureFixture) -> No
     assert caplog.records[0].getMessage() == "thing_degraded"
 
 
-def test_reload_replaces_the_previous_reload_and_runtime_is_not_retained(
-    sink: Diagnostics,
-) -> None:
+def test_fields_are_retained_as_strings(sink: Diagnostics) -> None:
+    report(_logger, "thing_failed", error=ValueError("bad"))
+    assert sink.retained()[0].diagnostic.fields == {"error": "bad"}
+
+
+def test_a_diagnostic_inside_a_sub_agent_carries_its_envelope(sink: Diagnostics) -> None:
+    envelope = {"agent": "explore", "agent_id": "c1", "parent_id": None, "depth": 1}
     seen: list[Reported] = []
     sink.subscribe(seen.append)
-    report(_logger, "at_startup")
-    with sink.reloading():
-        report(_logger, "first_reload")
-    with sink.reloading():
-        report(_logger, "second_reload")
-    sink.scope = "runtime"
-    report(_logger, "while_running")
+    token = current_agent.set(envelope)
+    try:
+        report(_logger, "hook_handler_failed")
+    finally:
+        current_agent.reset(token)
+    report(_logger, "at_top_level")
 
-    assert _events(sink) == ["at_startup", "second_reload"]
-    assert [(r.diagnostic.event, r.scope) for r in seen] == [
-        ("at_startup", "startup"),
-        ("first_reload", "reload"),
-        ("second_reload", "reload"),
-        ("while_running", "runtime"),
+    assert seen[0].to_wire()["agent"] == envelope
+    assert "agent" not in seen[1].to_wire()
+
+
+# --- what is retained ---
+
+
+def test_loading_a_target_again_replaces_its_previous_result(sink: Diagnostics) -> None:
+    report(_logger, "config_key_unknown")
+    with sink.loading("extensions"):
+        report(_logger, "profile_tool_unknown")
+    with sink.loading("skills"):
+        report(_logger, "skill_frontmatter_missing")
+    with sink.reloading(), sink.loading("extensions"):
+        report(_logger, "extension_import_failed")
+
+    assert [(r.diagnostic.event, r.scope) for r in sink.retained()] == [
+        ("config_key_unknown", "startup"),
+        ("extension_import_failed", "reload"),
+        ("skill_frontmatter_missing", "startup"),
     ]
 
 
-def test_reloading_binds_the_sink_it_belongs_to() -> None:
+def test_loading_without_replace_adds_to_the_target(sink: Diagnostics) -> None:
+    with sink.loading("extensions"):
+        report(_logger, "tool_name_shadowed")
+    with sink.loading("extensions", replace=False):
+        report(_logger, "profile_tool_unknown")
+    assert _events(sink) == ["tool_name_shadowed", "profile_tool_unknown"]
+
+
+def test_runtime_is_delivered_and_not_retained(sink: Diagnostics) -> None:
+    seen: list[Reported] = []
+    sink.subscribe(seen.append)
+    sink.scope = "runtime"
+    report(_logger, "while_running")
+    assert sink.retained() == []
+    assert [(r.diagnostic.event, r.scope) for r in seen] == [("while_running", "runtime")]
+
+
+def test_loading_binds_the_sink_it_belongs_to() -> None:
     sink = Diagnostics()
-    with sink.reloading():
-        report(_logger, "during_reload")
-    report(_logger, "after_reload")
-    assert _events(sink) == ["during_reload"]
+    with sink.loading("skills"):
+        report(_logger, "during_load")
+    report(_logger, "after_load")
+    assert _events(sink) == ["during_load"]
+
+
+# --- the converted sources ---
 
 
 def test_deferred_config_diagnostics_are_reported(sink: Diagnostics) -> None:
@@ -125,13 +167,21 @@ def test_dropped_profile_carries_profile_tool_and_path(sink: Diagnostics, tmp_pa
     assert wire["fields"] == {"profile": "reviewer", "tool": "nope", "path": str(path)}
 
 
-def test_extension_import_failure(sink: Diagnostics, tmp_path: Path) -> None:
+def test_extension_import_failure_carries_the_message(sink: Diagnostics, tmp_path: Path) -> None:
     path = tmp_path / "broken.py"
-    path.write_text("raise RuntimeError('no')\n")
+    path.write_text("raise RuntimeError('no\\nmore')\n")
     load_extensions([tmp_path], hooks=Hooks(), profiles=ProfileSet())
     wire = sink.retained()[0].to_wire()
     assert wire["event"] == "extension_import_failed"
-    assert wire["fields"] == {"path": str(path), "error": "RuntimeError"}
+    assert wire["fields"] == {"path": str(path), "error": "RuntimeError", "message": "no more"}
+
+
+def test_shadowed_profile_names_the_profile(sink: Diagnostics, tmp_path: Path) -> None:
+    for stem in ("a", "b"):
+        (tmp_path / f"{stem}.py").write_text(_PROFILE)
+    load_extensions([tmp_path], hooks=Hooks(), profiles=ProfileSet())
+    fields = sink.retained()[0].to_wire()["fields"]
+    assert (fields["profile"], fields["path"]) == ("reviewer", str(tmp_path / "b.py"))
 
 
 def test_skill_without_frontmatter(sink: Diagnostics, tmp_path: Path) -> None:
@@ -144,16 +194,30 @@ def test_skill_without_frontmatter(sink: Diagnostics, tmp_path: Path) -> None:
     assert wire["fields"] == {"path": str(skill)}
 
 
+def test_skill_name_warnings_name_the_skill(sink: Diagnostics, tmp_path: Path) -> None:
+    skill = tmp_path / "x" / "SKILL.md"
+    skill.parent.mkdir()
+    skill.write_text("---\nname: Bad--Name\ndescription: d\n---\nbody\n")
+    load_skills([tmp_path])
+    assert {r.diagnostic.fields["skill"] for r in sink.retained()} == {"Bad--Name"}
+
+
 async def test_failing_hook_handler(sink: Diagnostics) -> None:
     def boom(event: ContextEvent, ctx: object) -> ContextResult:
         raise ValueError("bad")
 
     hooks = Hooks()
-    hooks.on("context", boom, source="/ext/bad.py")
+    hooks.on("context", boom, source="/ext/bad.py", name="bad")
     await hooks.emit(ContextEvent(messages=[]))
     wire = sink.retained()[0].to_wire()
     assert wire["event"] == "hook_handler_failed"
-    assert wire["fields"] == {"source": "/ext/bad.py", "error": "ValueError"}
+    assert wire["fields"] == {
+        "source": "/ext/bad.py",
+        "error": "ValueError",
+        "message": "bad",
+        "hook": "bad",
+        "path": "/ext/bad.py",
+    }
 
 
 def test_resumed_model_overridden(sink: Diagnostics, tmp_path: Path) -> None:
@@ -162,7 +226,12 @@ def test_resumed_model_overridden(sink: Diagnostics, tmp_path: Path) -> None:
     session.close()
     wire = sink.retained()[0].to_wire()
     assert wire["event"] == "resume_model_overridden"
-    assert wire["fields"] == {"recorded": "old", "using": "new"}
+    assert wire["fields"] == {
+        "recorded": "old",
+        "using": "new",
+        "model": "old",
+        "session": str(tmp_path / "s.jsonl"),
+    }
 
 
 def test_truncated_session_line(sink: Diagnostics, tmp_path: Path) -> None:
@@ -174,9 +243,19 @@ def test_truncated_session_line(sink: Diagnostics, tmp_path: Path) -> None:
     assert _events(sink) == ["session_trailing_line_truncated"]
 
 
+def test_listing_sessions_reports_nothing_about_files_nobody_named(
+    sink: Diagnostics, tmp_path: Path
+) -> None:
+    (tmp_path / "junk.jsonl").write_text("not json\n")
+    list_sessions(tmp_path)
+    assert sink.retained() == []
+
+
 async def test_fork_without_session_is_a_runtime_diagnostic(tmp_path: Path) -> None:
     path = tmp_path / "p.py"
-    path.write_text('from midge.profiles import Profile\nP = Profile(name="p", description="d", prompt="x")\n')
+    path.write_text(
+        'from midge.profiles import Profile\nP = Profile(name="p", description="d", prompt="x")\n'
+    )
     profiles = ProfileSet()
     load_extensions([tmp_path], hooks=Hooks(), profiles=profiles)
     controls = Controls(Agent(client=Client(), model="m"), profiles=profiles)
@@ -192,23 +271,73 @@ async def test_fork_without_session_is_a_runtime_diagnostic(tmp_path: Path) -> N
     assert controls.diagnostics.retained() == []
 
 
-async def test_controls_reload_collects_under_the_reload_scope(tmp_path: Path) -> None:
-    ext = tmp_path / "ext"
-    ext.mkdir()
-    (ext / "broken.py").write_text("raise RuntimeError('no')\n")
-    skills = tmp_path / "skills"
-    (skills / "deploy").mkdir(parents=True)
-    (skills / "deploy" / "SKILL.md").write_text("no frontmatter\n")
-    controls = Controls(
+# --- reload keeps the view current ---
+
+
+def _controls(ext: Path, skills: Path) -> Controls:
+    return Controls(
         Agent(client=Client(), model="m", hooks=Hooks()),
         extension_sources=[ext],
         skill_sources=[skills],
     )
 
+
+async def test_reload_replaces_a_fixed_file_and_leaves_the_other_target(tmp_path: Path) -> None:
+    ext, skills = tmp_path / "ext", tmp_path / "skills"
+    ext.mkdir()
+    (ext / "broken.py").write_text("raise RuntimeError('no')\n")
+    (skills / "deploy").mkdir(parents=True)
+    (skills / "deploy" / "SKILL.md").write_text("no frontmatter\n")
+    controls = _controls(ext, skills)
+
     await controls.reload()
+    (ext / "broken.py").unlink()
+    await controls.reload(["extensions"])
 
     assert [(r.diagnostic.event, r.scope) for r in controls.diagnostics.retained()] == [
-        ("extension_import_failed", "reload"),
         ("skill_frontmatter_missing", "reload"),
     ]
 
+
+async def test_an_unchanged_broken_profile_is_retained_once(tmp_path: Path) -> None:
+    ext, skills = tmp_path / "ext", tmp_path / "skills"
+    ext.mkdir()
+    skills.mkdir()
+    (ext / "reviewer.py").write_text(_PROFILE)
+    controls = _controls(ext, skills)
+
+    await controls.reload()
+    await controls.reload()
+
+    assert _events(controls.diagnostics) == ["profile_tool_unknown"]
+
+
+def test_modules_whose_warnings_are_all_diagnostics_stay_that_way() -> None:
+    """A new decline in these modules must use `report`, or no client sees it."""
+    for name in ("extensions", "skills", "profiles", "hooks", "logs"):
+        text = (SRC / f"{name}.py").read_text()
+        assert not re.search(r"_logger\.(warning|error)\(", text), name
+
+
+_BAD_SUBAGENT = '''
+from midge.subagents import subagent
+
+
+@subagent(description="d", prompt="p", tools=(), reasoning_effort="")
+async def explore(question: str) -> str:
+    """Open."""
+    return question
+'''
+
+
+async def test_reload_validates_sub_agents_as_startup_does(tmp_path: Path) -> None:
+    ext, skills = tmp_path / "ext", tmp_path / "skills"
+    ext.mkdir()
+    skills.mkdir()
+    (ext / "explore.py").write_text(_BAD_SUBAGENT)
+    controls = _controls(ext, skills)
+
+    await controls.reload(["extensions"])
+
+    assert _events(controls.diagnostics) == ["subagent_reasoning_effort_invalid"]
+    assert "spawn_explore" not in controls.agent.tools

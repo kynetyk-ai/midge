@@ -5,8 +5,8 @@ same facts as data: a profile it supplied was dropped, an extension failed to
 import, a resumed session fell back to another model. `report` logs exactly as a
 warning always did and also records the diagnostic in the active `Diagnostics`,
 if one is bound; the RPC server pushes each one as a `diagnostic` frame and
-answers `get_diagnostics` with those it retains. The contract, including which
-conditions qualify, is `docs/diagnostics.md`.
+answers `get_diagnostics` with those that still describe the current state. The
+contract, including which conditions qualify, is `docs/diagnostics.md`.
 
 The sink is reached through a context variable rather than threaded through
 every loader, for the reason logging is: the condition is noticed deep inside a
@@ -26,6 +26,10 @@ from typing import Any, Literal
 Severity = Literal["warning", "error"]
 Scope = Literal["startup", "reload", "runtime"]
 
+# The sub-agent a diagnostic was reported inside, as the envelope its other
+# frames carry. Set by the sub-agent runner; `None` for the top-level agent.
+current_agent: ContextVar[dict[str, Any] | None] = ContextVar("midge_agent", default=None)
+
 
 @dataclass(frozen=True, slots=True)
 class Diagnostic:
@@ -41,47 +45,55 @@ class Diagnostic:
 class Reported:
     diagnostic: Diagnostic
     scope: Scope
+    agent: dict[str, Any] | None = None
 
     def to_wire(self) -> dict[str, Any]:
         d = self.diagnostic
-        return {
+        wire: dict[str, Any] = {
             "event": d.event,
             "severity": d.severity,
             "scope": self.scope,
-            "fields": {k: str(v) for k, v in d.fields.items()},
+            "fields": dict(d.fields),
         }
+        if self.agent is not None:
+            wire["agent"] = self.agent
+        return wire
 
 
 class Diagnostics:
-    """Retains startup diagnostics and the latest reload's; notifies subscribers of all."""
+    """Retains what describes the current state; notifies subscribers of everything.
+
+    Diagnostics from loading a target (`extensions`, `skills`) are held per
+    target, and loading that target again replaces them, so a fixed file stops
+    being reported and a reload of one target leaves the other's alone. Other
+    startup diagnostics are about inputs nothing re-reads, and stay. Runtime
+    ones are delivered and not retained.
+    """
 
     def __init__(self) -> None:
         self.scope: Scope = "startup"
-        self._startup: list[Reported] = []
-        self._reload: list[Reported] = []
+        self._target: str | None = None
+        self._retained: dict[str, list[Reported]] = {"": []}
         self._subscribers: list[Callable[[Reported], None]] = []
 
     def subscribe(self, fn: Callable[[Reported], None]) -> None:
         self._subscribers.append(fn)
 
     def record(self, diagnostic: Diagnostic) -> None:
-        reported = Reported(diagnostic, self.scope)
-        if self.scope == "startup":
-            self._startup.append(reported)
-        elif self.scope == "reload":
-            self._reload.append(reported)
+        reported = Reported(diagnostic, self.scope, current_agent.get())
+        if self._target is not None:
+            self._retained.setdefault(self._target, []).append(reported)
+        elif self.scope == "startup":
+            self._retained[""].append(reported)
         for fn in list(self._subscribers):
             fn(reported)
 
     def retained(self) -> list[Reported]:
-        return [*self._startup, *self._reload]
-
-    def bind(self) -> None:
-        """Make this the sink `report` records into, for this context and tasks started from it."""
-        _active.set(self)
+        return [r for group in self._retained.values() for r in group]
 
     @contextmanager
     def bound(self) -> Iterator[None]:
+        """Make this the sink `report` records into, here and in tasks started from here."""
         token = _active.set(self)
         try:
             yield
@@ -89,8 +101,20 @@ class Diagnostics:
             _active.reset(token)
 
     @contextmanager
+    def loading(self, target: str, *, replace: bool = True) -> Iterator[None]:
+        """Collect what loading `target` reports, replacing its previous result unless told not to."""
+        if replace:
+            self._retained[target] = []
+        previous = self._target
+        self._target = target
+        try:
+            with self.bound():
+                yield
+        finally:
+            self._target = previous
+
+    @contextmanager
     def reloading(self) -> Iterator[None]:
-        self._reload = []
         previous = self.scope
         self.scope = "reload"
         try:
@@ -103,12 +127,22 @@ class Diagnostics:
 _active: ContextVar[Diagnostics | None] = ContextVar("midge_diagnostics", default=None)
 
 
+def failure(e: BaseException) -> dict[str, Any]:
+    """The fields that name an exception: its type, and its message on one line."""
+    return {"error": type(e).__name__, "message": " ".join(str(e).split())}
+
+
 def emit(logger: logging.Logger, diagnostic: Diagnostic, *, exc_info: Any = None) -> None:
-    fmt = " ".join([diagnostic.event, *(f"{k}=%s" for k in diagnostic.fields)])
-    logger.warning(fmt, *diagnostic.fields.values(), exc_info=exc_info)
+    # Strings from here on: a retained exception would keep its traceback alive.
+    fields = {k: str(v) for k, v in diagnostic.fields.items()}
+    logger.warning(
+        " ".join([diagnostic.event, *(f"{k}=%s" for k in fields)]),
+        *fields.values(),
+        exc_info=exc_info,
+    )
     sink = _active.get()
     if sink is not None:
-        sink.record(diagnostic)
+        sink.record(Diagnostic(diagnostic.event, fields, diagnostic.severity))
 
 
 def report(
@@ -122,4 +156,14 @@ def report(
     emit(logger, Diagnostic(event, fields, severity), exc_info=exc_info)
 
 
-__all__ = ["Diagnostic", "Diagnostics", "Reported", "Scope", "Severity", "emit", "report"]
+__all__ = [
+    "Diagnostic",
+    "Diagnostics",
+    "Reported",
+    "Scope",
+    "Severity",
+    "current_agent",
+    "emit",
+    "failure",
+    "report",
+]

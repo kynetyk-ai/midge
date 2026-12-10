@@ -27,6 +27,8 @@ The RPC protocol has its own version number, carried in the `protocol` field of 
 
 ### Changed
 
+- `reload` validates sub-agents, as startup does, so one with an unregistered model or an invalid setting is dropped with a diagnostic instead of being bound (#211).
+- Some warning lines gain conventional subject fields after the existing ones: `profile=` on `profile_name_shadowed`, `skill=` on `skill_name_*`, `tool=` on `tools_builtin_unknown`, `hook=` and `path=` on `hook_handler_failed`, `path=` on `continue_nothing_to_resume`, `model=` and `session=` on `resume_model_*`, `open_session_model_differs` and (`session=`) `resume_profile_unavailable`. `extension_import_failed`, `extension_register_hooks_failed`, `hook_handler_failed`, `skill_dir_unreadable`, `skill_unreadable` and `skill_frontmatter_invalid` carry `error=` (the exception type) and `message=` (its text on one line) (#211).
 - `MidgeClient` treats the server's output as untrusted: it drops frames over 64 MiB instead of buffering without bound, and captures the server's stderr (control characters escaped) instead of passing it to the host's terminal. A server that exits before `ready` now has its last stderr line in the `ProtocolError`.
 - Sandbox kit: the `sandbox-env` skill tells the agent whether the project is mounted or a `--clone` copy, and that under `--clone` only committed work reaches the user (#189).
 - Sandbox kit: Miniforge is pinned to 26.9.4-2 and its installer is checked against the published SHA-256; midge is pinned by full commit id (`args.ref` accepts only a 40-character commit) and the build fails if the checkout differs (#187).
