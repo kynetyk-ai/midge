@@ -56,6 +56,7 @@ from midge.agent import Agent, AgentEnd, AgentEvent
 from midge.compaction import compact, needs_compaction
 from midge.config import SubagentConfig
 from midge.config import emit as emit_diagnostics
+from midge.diagnostics import Diagnostics, report
 from midge.extensions import keep_builtins, load_extensions
 from midge.messages import AssistantMessage, UserMessage
 from midge.persistence import (
@@ -69,6 +70,7 @@ from midge.profiles import Profile, ProfileSet
 from midge.profiles import validate as validate_profiles
 from midge.skills import Skill, load_skills, path_reader, skill_message, skills_prompt
 from midge.subagents import bind_subagents
+from midge.subagents import validate as validate_subagents
 from midge.tools import ToolRegistry
 
 _logger = logging.getLogger(__name__)
@@ -241,8 +243,15 @@ class Controls:
         builtin_tools: bool | tuple[str, ...] = True,
         on_subagent_event: Any = None,
         discovered_tools: ToolRegistry | None = None,
+        diagnostics: Diagnostics | None = None,
     ) -> None:
         self.agent = agent
+        # The entrypoint's, which already holds what startup reported. An
+        # embedder that built none has had no startup to report.
+        if diagnostics is None:
+            diagnostics = Diagnostics()
+            diagnostics.scope = "runtime"
+        self.diagnostics = diagnostics
         # Names the conversation to the provider when no transcript does.
         self._run_id = uuid.uuid4().hex
         # `client` and `model` come off the agent; `session` is what the
@@ -759,11 +768,14 @@ class Controls:
 
         recorded = opened.model
         if recorded != self.agent.model:
-            _logger.warning(
-                "open_session_model_differs recorded=%s running=%s path=%s",
-                recorded,
-                self.agent.model,
-                path,
+            report(
+                _logger,
+                "open_session_model_differs",
+                recorded=recorded,
+                running=self.agent.model,
+                path=path,
+                model=recorded,
+                session=path,
             )
         self.agent.history = list(opened.messages)
         if opened.system_prompt:
@@ -836,7 +848,7 @@ class Controls:
             # Nothing to fork from. Degrading beats refusing — the caller asked
             # to be retargeted, and which file the turns land in is the part
             # that cannot be honoured.
-            _logger.warning("use_profile_fork_without_session profile=%s", name)
+            report(_logger, "use_profile_fork_without_session", profile=name)
             resolved = "continue"
             transcript = "continue"
 
@@ -983,9 +995,10 @@ class Controls:
         double-register, because they are mutated into a shared `Hooks` rather
         than returned.
 
-        Per-file failures are not reported. Both loaders already skip a bad
-        file, log it, and carry on; surfacing them here would mean changing both
-        return types to serve a caller that does not exist yet.
+        Per-file failures are not in the response. Both loaders skip a bad
+        file and report it as a diagnostic, which the reload scope collects:
+        `get_diagnostics` returns them, and an RPC client also gets each as a
+        `diagnostic` frame.
         """
         # Refused rather than queued: swapping the tool registry under a running
         # turn breaks the tool-call/result pairing the loop depends on. It also
@@ -1008,10 +1021,13 @@ class Controls:
             # one that does not work.
             chosen = tuple(t for t in RELOAD_TARGETS if configured[t])
 
-        if "extensions" in chosen:
-            await self._reload_extensions()
-        if "skills" in chosen:
-            self._reload_skills()
+        with self.diagnostics.reloading():
+            if "extensions" in chosen:
+                with self.diagnostics.loading("extensions"):
+                    await self._reload_extensions()
+            if "skills" in chosen:
+                with self.diagnostics.loading("skills"):
+                    self._reload_skills()
         # After both, so an extensions reload that added or removed `read` is
         # reflected even when only extensions were asked for.
         self.agent.system_prompt = self.compose_prompt()
@@ -1046,7 +1062,9 @@ class Controls:
         )
         registry = keep_builtins(registry, self.builtin_tools)
         # After the load, so it validates against the tools and hooks that now
-        # exist rather than the ones that just went away.
+        # exist rather than the ones that just went away. Sub-agents first, as
+        # at startup: a profile may name a `spawn_*` tool that fails here.
+        emit_diagnostics(validate_subagents(registry, models=self.agent.client.registry))
         emit_diagnostics(
             validate_profiles(
                 profiles,

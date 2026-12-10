@@ -32,6 +32,7 @@ from midge.commands import (
     UseProfileParams,
 )
 from midge.config import SubagentConfig
+from midge.diagnostics import Reported
 from midge.host import CancelReason, HostChannel, bind, bound
 from midge.messages import AssistantMessage, TextContent, UserMessage
 from midge.persistence import Session
@@ -142,6 +143,10 @@ class RpcServer:
         self.host = HostChannel(
             emit_request=self._emit_host_request, emit_cancelled=self._emit_host_cancelled
         )
+        # Pushed only once `ready` is out: the protocol promises it comes first,
+        # and what was reported before then is what `get_diagnostics` returns.
+        self._ready = False
+        self.controls.diagnostics.subscribe(self._emit_diagnostic)
 
     # `Controls.Runner`: what "a run is in flight" means here is a task.
     def busy(self) -> bool:
@@ -180,6 +185,12 @@ class RpcServer:
         self._respond(cmd_id, command, success=True, data=data)
 
     async def serve(self, *, read_line: ReadLineFn, write: WriteFn) -> None:
+        # Bound for the whole session, so what a reload or a running turn
+        # reports reaches this server's client.
+        with self.controls.diagnostics.bound():
+            await self._serve(read_line=read_line, write=write)
+
+    async def _serve(self, *, read_line: ReadLineFn, write: WriteFn) -> None:
         self._write = write
         pump = asyncio.ensure_future(self._pump())
         bind(self.host)
@@ -187,9 +198,13 @@ class RpcServer:
             # First, before any command is read: a client learns what it is
             # talking to without having to ask, and can refuse a protocol it
             # does not know before sending anything.
+            # Startup ends here for the client: what was reported before
+            # `ready` is retained for `get_diagnostics`, what comes after is pushed.
+            self.controls.diagnostics.scope = "runtime"
             self._emit(
                 {"type": "ready", "protocol": PROTOCOL_VERSION, "midge": __version__}
             )
+            self._ready = True
             while True:
                 try:
                     line = await read_line()
@@ -231,6 +246,7 @@ class RpcServer:
                         error=f"{type(e).__name__}: {e}",
                     )
         finally:
+            self._ready = False
             run = self._current_run
             if run is not None and not run.done():
                 run.cancel()
@@ -282,6 +298,8 @@ class RpcServer:
                 await self._handle_get_system_prompt(cmd_id)
             case "get_profiles":
                 await self._handle_get_profiles(cmd_id)
+            case "get_diagnostics":
+                await self._handle_get_diagnostics(cmd_id)
             case "list_sessions":
                 await self._handle_list_sessions(cmd_id, cmd)
             case "set_system_prompt":
@@ -476,6 +494,18 @@ class RpcServer:
             success=True,
             data={"active": self.controls.profile, "profiles": self.controls.profile_list()},
         )
+
+    async def _handle_get_diagnostics(self, cmd_id: str | None) -> None:
+        self._respond(
+            cmd_id,
+            "get_diagnostics",
+            success=True,
+            data={"diagnostics": [r.to_wire() for r in self.controls.diagnostics.retained()]},
+        )
+
+    def _emit_diagnostic(self, reported: Reported) -> None:
+        if self._ready:
+            self._emit({"type": "diagnostic", **reported.to_wire()})
 
     async def _handle_get_system_prompt(self, cmd_id: str | None) -> None:
         self._respond(

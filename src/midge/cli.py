@@ -24,6 +24,7 @@ from midge.client import Client
 from midge.commands import Controls
 from midge.config import Config
 from midge.config import emit as emit_config_diagnostics
+from midge.diagnostics import Diagnostics, report
 from midge.extensions import (
     builtin_sources,
     default_extension_dir,
@@ -182,25 +183,41 @@ def resume_identity(
     recorded = session.model
     if configured_explicitly:
         if recorded != configured:
-            _logger.warning(
-                "resume_model_overridden recorded=%s using=%s", recorded, configured
+            report(
+                _logger,
+                "resume_model_overridden",
+                recorded=recorded,
+                using=configured,
+                model=recorded,
+                session=session.path,
             )
         return configured, durable
     if registry and recorded not in registry:
         # A warning rather than the refusal an operator-named model gets: they
         # did not choose this one this run, so blocking startup would strand
         # the session on a model id that has simply been retired.
-        _logger.warning(
-            "resume_model_unregistered recorded=%s using=%s registered=%s",
-            recorded,
-            configured,
-            ",".join(registry.names()),
+        report(
+            _logger,
+            "resume_model_unregistered",
+            recorded=recorded,
+            using=configured,
+            registered=",".join(registry.names()),
+            model=recorded,
+            session=session.path,
         )
         return configured, durable
     return recorded, durable
 
 
 def main(argv: list[str] | None = None) -> None:
+    sink = Diagnostics()
+    # Bound before anything can report, so startup diagnostics are retained for
+    # `get_diagnostics`; a client connects only after they have happened.
+    with sink.bound():
+        _main(argv, sink)
+
+
+def _main(argv: list[str] | None, sink: Diagnostics) -> None:
     args = _parse_args(argv)
     # Config is parsed before logging is configured, because the log level is one
     # of the things it resolves. `load` therefore logs nothing and hands back
@@ -268,9 +285,14 @@ def main(argv: list[str] | None = None) -> None:
     # extension sources above, where the built-ins must not be shadowed.
     skill_sources = [*args.skill_dir, *default_skill_dirs(config.skills.system_dir)]
     profiles = ProfileSet()
-    registry, prompt_addition = load_extensions(extension_sources, hooks=hooks, profiles=profiles)
-    registry = keep_builtins(registry, config.tools.builtin)
-    skills = load_skills(skill_sources)
+    # Per target, so a `reload` of one replaces what loading it reported here.
+    with sink.loading("extensions"):
+        registry, prompt_addition = load_extensions(
+            extension_sources, hooks=hooks, profiles=profiles
+        )
+        registry = keep_builtins(registry, config.tools.builtin)
+    with sink.loading("skills"):
+        skills = load_skills(skill_sources)
 
     session: Session | None = None
     model = config.model
@@ -294,14 +316,21 @@ def main(argv: list[str] | None = None) -> None:
         # Contradictory, so say which won rather than silently picking. Same
         # treatment `Config.load` gives `[providers.*]` colliding with the
         # singular `provider`.
-        _logger.warning("session_flags_conflict ignoring=--session in_favour_of=--no-session")
+        report(
+            _logger, "session_flags_conflict", ignoring="--session", in_favour_of="--no-session"
+        )
     requested = None if args.no_session else args.session
     if args.resume_latest:
         latest = max(
             list_sessions(config.session.dir), key=lambda s: s.modified, default=None
         )
         if latest is None:
-            _logger.warning("continue_nothing_to_resume dir=%s", config.session.dir or "-")
+            report(
+                _logger,
+                "continue_nothing_to_resume",
+                dir=config.session.dir or "-",
+                path=config.session.dir or "-",
+            )
         else:
             requested = latest.path
             _logger.info("continue_resuming session=%s", latest.path)
@@ -331,17 +360,17 @@ def main(argv: list[str] | None = None) -> None:
     # Before profiles, because a profile's `tools` may name a `spawn_*` tool and
     # a sub-agent that fails here is gone — so the profile is validated against
     # the registry that will actually exist.
-    emit_config_diagnostics(validate_subagents(registry, models=model_registry))
-
     discovered = set(profiles.names())
-    emit_config_diagnostics(
-        validate_profiles(
-            profiles,
-            tools=registry,
-            hook_names=hooks.source_names(),
-            models=model_registry,
+    with sink.loading("extensions", replace=False):
+        emit_config_diagnostics(validate_subagents(registry, models=model_registry))
+        emit_config_diagnostics(
+            validate_profiles(
+                profiles,
+                tools=registry,
+                hook_names=hooks.source_names(),
+                models=model_registry,
+            )
         )
-    )
     # Flag, then what the session was running under, then the configured
     # default. The middle term is the same rule the model follows: a session's
     # own record beats a global default and loses to something asked for this
@@ -349,10 +378,12 @@ def main(argv: list[str] | None = None) -> None:
     # deliberate named identity, not an incidental setting.
     recorded = session.profile if session is not None else None
     if recorded is not None and recorded not in profiles:
-        _logger.warning(
-            "resume_profile_unavailable profile=%s using=%s",
-            recorded,
-            "the recorded prompt and model",
+        report(
+            _logger,
+            "resume_profile_unavailable",
+            profile=recorded,
+            using="the recorded prompt and model",
+            session=session.path if session is not None else "-",
         )
         recorded = None
     selected = args.profile or recorded or config.default_profile
@@ -442,7 +473,7 @@ def main(argv: list[str] | None = None) -> None:
     active = model_registry.provider_for(model) if model_registry else client.provider
     notices = [*trust_notices, *(n for n in (active.credential_problem(),) if n)]
     if notices:
-        _logger.warning("provider_credential_missing provider=%s", active.name)
+        report(_logger, "provider_credential_missing", provider=active.name)
     agent = Agent(
         client=client,
         model=model,
@@ -486,10 +517,14 @@ def main(argv: list[str] | None = None) -> None:
         # The startup profile narrowed `registry`; a later switch projects from
         # everything loaded.
         discovered_tools=discovered_tools,
+        diagnostics=sink,
     )
 
     async def _start() -> None:
-        result = await hooks.emit(SessionStart(path=session_path))
+        # Under the extensions target: a failing `session_start` handler belongs
+        # to an extension, so reloading the extensions clears it with the rest.
+        with sink.loading("extensions", replace=False):
+            result = await hooks.emit(SessionStart(path=session_path))
         if isinstance(result, CancelResult) and result.cancel:
             if controls.session is not None:
                 controls.session.close()
@@ -525,6 +560,8 @@ def main(argv: list[str] | None = None) -> None:
     # Imported here (already cached) so pyright sees run_tui bound.
     from midge.tui import run_tui
     asyncio.run(_start())
+    # The RPC server makes the same switch when it sends `ready`.
+    sink.scope = "runtime"
     # Tools cannot reach the calling agent, so a sub-agent tool gets what it
     # needs to run a child here. Once per front-end, through `Controls`: RPC
     # binds in `RpcServer.__init__`, where it also wires the event envelope, and

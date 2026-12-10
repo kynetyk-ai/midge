@@ -31,6 +31,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, Literal, TypeAlias, overload
 
+from midge.diagnostics import failure, report
 from midge.messages import AssistantMessage, Message, ToolCall, UserContent, UserMessage
 
 _logger = logging.getLogger(__name__)
@@ -571,11 +572,14 @@ class Hooks:
             # `error_mode="continue"` is the default, so this swallow is the
             # normal path — without exc_info an extension author's traceback is
             # gone for good.
-            _logger.warning(
-                "hook_handler_failed source=%s error=%s",
-                reg.source or "-",
-                type(e).__name__,
+            report(
+                _logger,
+                "hook_handler_failed",
                 exc_info=e,
+                source=reg.source or "-",
+                **failure(e),
+                hook=reg.name or "-",
+                path=reg.source or "-",
             )
             return None
 

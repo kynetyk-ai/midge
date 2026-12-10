@@ -54,6 +54,7 @@ from typing import Any
 from midge.agent import Agent, AgentEnd, ToolExecutionEnd, ToolExecutionStart
 from midge.client import Client, Done, Error
 from midge.config import Diagnostic, SubagentConfig
+from midge.diagnostics import current_agent
 from midge.hooks import Hooks
 from midge.messages import AssistantMessage, TextContent, ToolCall
 from midge.persistence import Session
@@ -336,7 +337,9 @@ def validate(
                         "agent": spec.name,
                         "model": spec.model,
                         "registered": ",".join(models.names()),
+                        "subagent": spec.name,
                     },
+                    "error",
                 )
             )
             continue
@@ -346,7 +349,8 @@ def validate(
             diagnostics.append(
                 Diagnostic(
                     "subagent_reasoning_effort_invalid",
-                    {"agent": spec.name, "value": repr(effort)},
+                    {"agent": spec.name, "value": repr(effort), "subagent": spec.name},
+                    "error",
                 )
             )
             continue
@@ -356,12 +360,15 @@ def validate(
             diagnostics.append(
                 Diagnostic(
                     "subagent_max_output_tokens_invalid",
-                    {"agent": spec.name, "value": repr(cap)},
+                    {"agent": spec.name, "value": repr(cap), "subagent": spec.name},
+                    "error",
                 )
             )
             continue
         diagnostics.extend(
-            Diagnostic("subagent_tool_unknown", {"agent": spec.name, "tool": wanted})
+            Diagnostic(
+                "subagent_tool_unknown", {"agent": spec.name, "tool": wanted, "subagent": spec.name}
+            )
             for wanted in spec.tools
             if wanted not in registry
         )
@@ -470,21 +477,26 @@ async def _drain(
         "depth": runtime.depth + 1,
     }
     last: AssistantMessage | None = None
-    async for ev in child.stream(opening):
-        if isinstance(ev, Done | Error):
-            last = ev.message
-        if runtime.on_event is not None and isinstance(ev, FORWARDED_EVENTS):
-            try:
-                await runtime.on_event(ev, envelope)
-            except Exception as e:
-                # A closed or broken relay must not take the child down with it.
-                _logger.warning(
-                    "subagent_event_relay_failed agent=%s call=%s error=%s",
-                    spec.name,
-                    call_id or "-",
-                    e,
-                    exc_info=e,
-                )
+    # So a diagnostic the child reports (a failing hook) carries the same envelope.
+    token = current_agent.set(envelope)
+    try:
+        async for ev in child.stream(opening):
+            if isinstance(ev, Done | Error):
+                last = ev.message
+            if runtime.on_event is not None and isinstance(ev, FORWARDED_EVENTS):
+                try:
+                    await runtime.on_event(ev, envelope)
+                except Exception as e:
+                    # A closed or broken relay must not take the child down with it.
+                    _logger.warning(
+                        "subagent_event_relay_failed agent=%s call=%s error=%s",
+                        spec.name,
+                        call_id or "-",
+                        e,
+                        exc_info=e,
+                    )
+    finally:
+        current_agent.reset(token)
     assert last is not None
     return last
 

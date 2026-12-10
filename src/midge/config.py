@@ -39,6 +39,9 @@ from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any
 
+from midge.diagnostics import Diagnostic
+from midge.diagnostics import emit as emit_diagnostic
+
 _logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gpt-6-luna"
@@ -57,18 +60,10 @@ _OPEN = "*"
 # --- diagnostics ----------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class Diagnostic:
-    """A parse problem, held until there is somewhere to log it."""
-
-    event: str
-    fields: dict[str, Any] = dataclass_field(default_factory=dict)
-
-
 def emit(diagnostics: Iterable[Diagnostic]) -> None:
-    """Log deferred parse diagnostics. Call after `logs.configure`."""
+    """Report deferred parse diagnostics. Call after `logs.configure`."""
     for d in diagnostics:
-        _logger.warning("%s %s", d.event, " ".join(f"{k}={v}" for k, v in d.fields.items()))
+        emit_diagnostic(_logger, d)
 
 
 # --- the shape -------------------------------------------------------------

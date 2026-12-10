@@ -153,7 +153,7 @@ def validate(
             continue
         where = profiles.path_of(profile.name)
         for d in problems:
-            diagnostics.append(Diagnostic(d.event, {**d.fields, "path": where or "-"}))
+            diagnostics.append(Diagnostic(d.event, {**d.fields, "path": where or "-"}, "error"))
         profiles.remove(profile.name)
     return diagnostics
 

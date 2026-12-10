@@ -34,6 +34,7 @@ from xml.sax.saxutils import escape
 import yaml
 
 from midge.config import DEFAULT_SYSTEM_SKILL_DIR
+from midge.diagnostics import failure, report
 from midge.messages import UserMessage
 
 if TYPE_CHECKING:
@@ -104,11 +105,14 @@ def load_skills(sources: Iterable[Path | str]) -> list[Skill]:
                 continue
             existing = skills.get(skill.name)
             if existing is not None:
-                _logger.warning(
-                    "skill_name_shadowed name=%s path=%s winner=%s",
-                    skill.name,
-                    skill.path,
-                    existing.path,
+                report(
+                    _logger,
+                    "skill_name_shadowed",
+                    severity="error",
+                    name=skill.name,
+                    path=skill.path,
+                    winner=existing.path,
+                    skill=skill.name,
                 )
                 continue
             skills[skill.name] = skill
@@ -202,19 +206,23 @@ def skill_message(
 def _sources_for(path: Path, *, named: bool) -> list[Path]:
     if path.is_file():
         if path.suffix != ".md":
-            _logger.warning("skill_source_not_markdown path=%s", path)
+            report(_logger, "skill_source_not_markdown", severity="error", path=path)
             return []
         return [path]
     if path.is_dir():
         return _walk(path, 0)
-    level = logging.WARNING if named else logging.DEBUG
-    _logger.log(level, "skill_source_not_found path=%s", path)
+    if named:
+        report(_logger, "skill_source_not_found", severity="error", path=path)
+    else:
+        _logger.debug("skill_source_not_found path=%s", path)
     return []
 
 
 def _walk(directory: Path, depth: int) -> list[Path]:
     if depth > _MAX_DEPTH:
-        _logger.warning("skill_search_depth_exceeded max=%d path=%s", _MAX_DEPTH, directory)
+        report(
+            _logger, "skill_search_depth_exceeded", severity="error", max=_MAX_DEPTH, path=directory
+        )
         return []
 
     # A directory holding SKILL.md is a leaf. This is what keeps a bundled
@@ -226,7 +234,7 @@ def _walk(directory: Path, depth: int) -> list[Path]:
     try:
         entries = sorted(directory.iterdir())
     except OSError as e:
-        _logger.warning("skill_dir_unreadable path=%s error=%s", directory, type(e).__name__)
+        report(_logger, "skill_dir_unreadable", severity="error", path=directory, **failure(e))
         return []
 
     found: list[Path] = []
@@ -253,36 +261,37 @@ def _load_skill_file(path: Path) -> Skill | None:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        _logger.warning("skill_unreadable path=%s error=%s", path, type(e).__name__)
+        report(_logger, "skill_unreadable", severity="error", path=path, **failure(e))
         return None
 
     raw_frontmatter, _ = _split_frontmatter(text)
     if raw_frontmatter is None:
-        _logger.warning("skill_frontmatter_missing path=%s", path)
+        report(_logger, "skill_frontmatter_missing", severity="error", path=path)
         return None
 
     try:
         parsed = yaml.safe_load(raw_frontmatter)
     except yaml.YAMLError as e:
-        _logger.warning("skill_frontmatter_invalid path=%s error=%s", path, e)
+        report(_logger, "skill_frontmatter_invalid", severity="error", path=path, **failure(e))
         return None
     if not isinstance(parsed, dict):
-        _logger.warning("skill_frontmatter_not_mapping path=%s", path)
+        report(_logger, "skill_frontmatter_not_mapping", severity="error", path=path)
         return None
 
     description = parsed.get("description")
     # The description is the only thing the model sees before deciding whether
     # to open the file, so a skill without one is unreachable by construction.
     if not isinstance(description, str) or not description.strip():
-        _logger.warning("skill_description_missing path=%s", path)
+        report(_logger, "skill_description_missing", severity="error", path=path)
         return None
     description = description.strip()
     if len(description) > _MAX_DESCRIPTION:
-        _logger.warning(
-            "skill_description_too_long path=%s chars=%d max=%d",
-            path,
-            len(description),
-            _MAX_DESCRIPTION,
+        report(
+            _logger,
+            "skill_description_too_long",
+            path=path,
+            chars=len(description),
+            max=_MAX_DESCRIPTION,
         )
 
     fallback = path.parent.name if path.name == _SKILL_FILE else path.stem
@@ -293,7 +302,7 @@ def _load_skill_file(path: Path) -> Skill | None:
         name = raw_name.strip()
     else:
         # Unquoted `on`/`no`/`yes` parse as bools, not strings.
-        _logger.warning("skill_name_not_a_string path=%s using=%s", path, fallback)
+        report(_logger, "skill_name_not_a_string", path=path, using=fallback)
         name = fallback
 
     _warn_about_name(path, name)
@@ -312,13 +321,15 @@ def _warn_about_name(path: Path, name: str) -> None:
     # is hostile to skill directories shared between harnesses, so it is not
     # enforced here — pi dropped it for the same reason.
     if len(name) > _MAX_NAME:
-        _logger.warning("skill_name_too_long path=%s chars=%d max=%d", path, len(name), _MAX_NAME)
+        report(
+            _logger, "skill_name_too_long", path=path, chars=len(name), max=_MAX_NAME, skill=name
+        )
     if not _NAME_RE.match(name):
-        _logger.warning("skill_name_bad_charset path=%s name=%s", path, name)
+        report(_logger, "skill_name_bad_charset", path=path, name=name, skill=name)
     if name.startswith("-") or name.endswith("-"):
-        _logger.warning("skill_name_edge_hyphen path=%s name=%s", path, name)
+        report(_logger, "skill_name_edge_hyphen", path=path, name=name, skill=name)
     if "--" in name:
-        _logger.warning("skill_name_double_hyphen path=%s name=%s", path, name)
+        report(_logger, "skill_name_double_hyphen", path=path, name=name, skill=name)
 
 
 __all__ = [

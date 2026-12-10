@@ -76,6 +76,7 @@ class ModelRegistry:
                     Diagnostic(
                         "provider_kind_unknown",
                         {"provider": name, "kind": config.kind, "known": ",".join(names())},
+                        "error",
                     )
                 )
                 continue
@@ -85,7 +86,7 @@ class ModelRegistry:
             if provider not in self._providers:
                 self.diagnostics.append(
                     Diagnostic(
-                        "model_provider_undefined", {"model": model, "provider": provider}
+                        "model_provider_undefined", {"model": model, "provider": provider}, "error"
                     )
                 )
                 continue

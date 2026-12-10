@@ -129,6 +129,7 @@ response.
 | `get_system_prompt` | — | `prompt` (what the model sees), `base` (the operator's part), `appended` (what extensions and skills add) |
 | `get_commands` | — | `commands`: `[{name, source, invoke, description, parameters}]`. `parameters` is JSON Schema — **the machine-readable version of these tables**, including enums for `set_model` and `use_profile` |
 | `get_profiles` | — | `active`, `profiles`: `[{name, description, model, reasoning_effort, max_output_tokens, tools, hooks, prompt, source}]` |
+| `get_diagnostics` | — | `diagnostics`: `[{event, severity, scope, fields}]`, those that still describe the current state: startup's, with each `reload` target's replaced by its latest load. See [Diagnostics](#diagnostics) |
 | `list_sessions` | `roots_only` (bool, default true) | `sessions`: `[{path, name, created_at, model, messages, modified, current}]` |
 
 In `get_commands`, `invoke: "command"` means send `{"type": name, …}` with `parameters` as keys of
@@ -154,7 +155,7 @@ the turn is using; the others take effect from the next request.
 | `open_session` · **idle** | `path` | `session`, `reopened`, `name`, `messages`, `model`, `recorded_model`, `model_differs` |
 | `set_session_name` | `name` | `name` |
 | `use_profile` · **idle** | `name`, `transcript` (`continue` · `fork` · `resume_last`, default `continue`) | `profile`, `requested` and `transcript` (the transcript mode asked for and the one used), `model`, `tools`, `session`, `messages`, `durable` |
-| `reload` · **idle** | `targets` (list of `skills` / `extensions`; default both) | `targets`, `tools`, `skills`, `profiles` (counts after reloading) |
+| `reload` · **idle** | `targets` (list of `skills` / `extensions`; default both) | `targets`, `tools`, `skills`, `profiles` (counts after reloading). What the reload skipped or dropped arrives as `diagnostic` frames before the response |
 
 `open_session` restores the transcript's history and base system prompt and keeps the running
 model. `recorded_model` is the model the transcript last recorded, and `model_differs` says whether
@@ -243,6 +244,17 @@ frame is sent.
 
 Several requests may be pending at once, from tools that run concurrently. `tool_call_id` matches
 the `id` of a `tool_call_end` frame, or of a sub-agent's call when a sub-agent's tool asks.
+
+### Diagnostics
+
+| Frame | Fields | When |
+|---|---|---|
+| `diagnostic` | `event`, `severity` (`error` or `warning`), `scope` (`reload` or `runtime`), `fields` (object of strings); `agent` when a sub-agent reported it | midge declined, dropped or degraded something it was configured or asked to use |
+
+A diagnostic reported before `ready` (at startup) is not pushed; `get_diagnostics` returns it. A
+refusal that stops startup, such as an invalid `--profile`, exits before `ready` with the reason on
+stderr. The events, the severity rule, the conventional field names and what is retained are in
+[diagnostics](diagnostics.md).
 
 ### From a sub-agent
 

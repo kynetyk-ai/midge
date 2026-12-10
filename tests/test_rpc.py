@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from midge import __version__
 from midge.agent import Agent
 from midge.client import Client
+from midge.commands import Controls
 from midge.config import ProviderConfig
+from midge.diagnostics import Diagnostics, report
 from midge.extensions import load_extensions
 from midge.hooks import Hooks, ToolCallEvent, ToolCallResult
 from midge.messages import ToolCall, UserMessage
@@ -2998,3 +3001,82 @@ async def test_a_prompt_after_a_run_settles_into_a_stalled_client_starts(monkeyp
     text = "".join(f["delta"] for f in outbox.lines if f["type"] == "assistant_text_delta")
     assert text == "onetwo"
     assert outbox.lines[-1]["type"] == "agent_settled"
+
+
+# ---- diagnostics ----
+
+
+async def test_reload_pushes_diagnostics_before_its_response(tmp_path: Path) -> None:
+    skills_dir = tmp_path / "skills"
+    skills_dir.mkdir()
+    agent = Agent(client=Client(), model="m")
+    _server, inbox, outbox, task = _server_with_sources(agent, skill_sources=[skills_dir])
+
+    broken = skills_dir / "deploy" / "SKILL.md"
+    broken.parent.mkdir()
+    broken.write_text("no frontmatter\n", encoding="utf-8")
+    resp = await _reload(inbox, outbox, targets=["skills"])
+
+    pushed = [f for f in outbox.lines if f.get("type") == "diagnostic"]
+    assert pushed == [
+        {
+            "type": "diagnostic",
+            "event": "skill_frontmatter_missing",
+            "severity": "error",
+            "scope": "reload",
+            "fields": {"path": str(broken)},
+        }
+    ]
+    assert outbox.lines.index(pushed[0]) < outbox.lines.index(resp)
+    listed = await _command(inbox, outbox, {"id": "gd", "type": "get_diagnostics"})
+    assert listed["data"]["diagnostics"] == [{k: v for k, v in pushed[0].items() if k != "type"}]
+    inbox.close()
+    await task
+
+
+async def test_startup_diagnostics_are_returned_not_pushed(tmp_path: Path) -> None:
+    """Startup lasts until `ready`, as in `cli.main`: a `session_start` hook that
+    fails after the server is built is still a startup diagnostic."""
+    sink = Diagnostics()
+    agent = Agent(client=Client(), model="m")
+    controls = Controls(agent, diagnostics=sink)
+    with sink.bound():
+        report(logging.getLogger("midge.test"), "config_key_unknown", key="nope")
+    server = RpcServer(agent, controls=controls)
+    with sink.bound():
+        report(logging.getLogger("midge.test"), "hook_handler_failed", hook="start")
+    inbox, outbox = _Inbox(), _Outbox()
+    task = asyncio.create_task(server.serve(read_line=inbox.read_line, write=outbox.write))
+
+    resp = await _command(inbox, outbox, {"id": "gd", "type": "get_diagnostics"})
+
+    assert outbox.raw[0]["type"] == "ready"
+    assert not any(f.get("type") == "diagnostic" for f in outbox.raw)
+    assert [(d["event"], d["scope"]) for d in resp["data"]["diagnostics"]] == [
+        ("config_key_unknown", "startup"),
+        ("hook_handler_failed", "startup"),
+    ]
+    assert sink.scope == "runtime"
+    inbox.close()
+    await task
+
+
+async def test_a_failing_hook_during_a_turn_is_pushed() -> None:
+    def boom(event: Any, ctx: Any) -> None:
+        raise ValueError("bad")
+
+    hooks = Hooks()
+    hooks.on("turn_start", boom, source="/ext/bad.py")
+    client = Client()
+    install(client, [[say("hi"), finish()]])
+    agent = Agent(client=client, model="m", hooks=hooks)
+    _server, inbox, outbox, task = _start_server(agent)
+
+    await _run_to_completion(inbox, outbox)
+
+    pushed = [f for f in outbox.lines if f.get("type") == "diagnostic"]
+    assert [(f["event"], f["scope"], f["fields"]["message"]) for f in pushed] == [
+        ("hook_handler_failed", "runtime", "bad")
+    ]
+    inbox.close()
+    await task

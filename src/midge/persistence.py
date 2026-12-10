@@ -53,6 +53,7 @@ from typing import IO, Any, Literal
 
 from pydantic import BaseModel, TypeAdapter
 
+from midge.diagnostics import report
 from midge.messages import Message, make_summary_message
 
 # 2 added the `clear` and `session_info` records. Bumped for `clear`
@@ -467,7 +468,7 @@ def read_transcript(path: str | Path) -> tuple[SessionHeader, list[TranscriptEnt
             # leaves a partial final line. Dropping it recovers the session;
             # a corrupt line anywhere else is real damage and still raises.
             if i == len(lines) - 1:
-                _logger.warning("session_trailing_line_truncated path=%s line=%d", p, i + 1)
+                report(_logger, "session_trailing_line_truncated", path=p, line=i + 1)
                 break
             raise
         if raw.get("type") == "message":
@@ -475,8 +476,12 @@ def read_transcript(path: str | Path) -> tuple[SessionHeader, list[TranscriptEnt
             continue
         record = decode_record(raw)
         if record is None:
-            _logger.warning(
-                "session_unknown_entry_type type=%r path=%s", raw.get("type"), p
+            report(
+                _logger,
+                "session_unknown_entry_type",
+                severity="error",
+                type=repr(raw.get("type")),
+                path=p,
             )
             continue
         entries.append(record)

@@ -148,6 +148,7 @@ The mechanics, which follow from the same rule as logging below:
 - Lazy `%s` arguments, never an f-string in the format string. Enforced by ruff `G`/`LOG`.
 - **The first token is a `snake_case` event identity, then `key=%s` pairs.** `_logger.warning("skill_description_missing path=%s", path)`, not `"Skipping skill %s: description is required"`. Errors have to be countable with `grep -c`, not a regex over English.
 - Levels: **ERROR** the operation failed · **WARNING** degraded but continuing · **INFO** the operational narrative · **DEBUG** why it did that.
+- **When midge declines, drops or degrades something it was configured or asked to use, report it with `diagnostics.report(_logger, event, …)`, never `_logger.warning`.** It logs the same line and also reaches RPC clients, which otherwise see only an absence. Use the conventional subject fields (`path`, `profile`, `tool`, `hook`, `skill`, `model`, `session`) and `**failure(e)` for an exception. `docs/diagnostics.md` is the contract; `tests/test_diagnostics.py` fails on any plain warning whose event is not in its reviewed list of non-diagnostics (turn failures, protocol refusals, exits before `ready`, the TUI, files nobody named).
 - Every `except` that swallows logs, with `exc_info=e` (or `.exception()`) whenever the traceback would otherwise be lost. A bare `type(e).__name__` is rarely enough to act on.
 - Arguments are evaluated whether or not the level is on, so keep them O(1). Anything expensive goes through `logs.payload()`, which defers the work into `__str__`.
 - **Payloads only at DEBUG, only via `logs.payload()`** — it truncates at `LogConfig.payload_chars` (default 2000, `MIDGE_LOG_PAYLOAD_CHARS`). Request bodies, tool arguments and results qualify.
@@ -165,6 +166,7 @@ src/midge/subagents.py # @subagent → spawn_* tools that run nested agents
 src/midge/profiles.py # Profile discovery + validation; applying one is `use_profile`
 src/midge/config.py   # .midge/config.toml → Config (entrypoints only)
 src/midge/logs.py     # logging configuration (entrypoints only)
+src/midge/diagnostics.py # report(): what midge declined or degraded, logged and sent to RPC clients
 src/midge/hooks.py    # lifecycle events + handler registry
 src/midge/commands.py # Controls + BUILTIN_COMMANDS — what both front-ends call
 src/midge/rpc/        # JSON-on-stdio front-end: wire / server / transport
