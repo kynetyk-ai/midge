@@ -126,10 +126,22 @@ class Diagnostics:
 
 _active: ContextVar[Diagnostics | None] = ContextVar("midge_diagnostics", default=None)
 
+# `[log] payload_chars`, set by `logs.configure`: an exception's text is
+# retained and sent to the client, so it is capped like any other payload.
+_message_cap = 0
+
+
+def set_message_cap(chars: int) -> None:
+    global _message_cap
+    _message_cap = chars
+
 
 def failure(e: BaseException) -> dict[str, Any]:
-    """The fields that name an exception: its type, and its message on one line."""
-    return {"error": type(e).__name__, "message": " ".join(str(e).split())}
+    """The fields that name an exception: its type, and its message on one line, capped."""
+    text = " ".join(str(e).split())
+    if 0 < _message_cap < len(text):
+        text = f"{text[:_message_cap]}… (truncated, {len(text) - _message_cap} chars)"
+    return {"error": type(e).__name__, "message": text}
 
 
 def emit(logger: logging.Logger, diagnostic: Diagnostic, *, exc_info: Any = None) -> None:
@@ -166,4 +178,5 @@ __all__ = [
     "emit",
     "failure",
     "report",
+    "set_message_cap",
 ]

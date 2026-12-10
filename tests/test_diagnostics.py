@@ -12,7 +12,15 @@ from midge.cli import resume_identity
 from midge.client import Client
 from midge.commands import Controls
 from midge.config import emit
-from midge.diagnostics import Diagnostic, Diagnostics, Reported, current_agent, report
+from midge.diagnostics import (
+    Diagnostic,
+    Diagnostics,
+    Reported,
+    current_agent,
+    failure,
+    report,
+    set_message_cap,
+)
 from midge.extensions import load_extensions
 from midge.hooks import Context as ContextEvent
 from midge.hooks import ContextResult, Hooks
@@ -312,13 +320,35 @@ async def test_an_unchanged_broken_profile_is_retained_once(tmp_path: Path) -> N
     assert _events(controls.diagnostics) == ["profile_tool_unknown"]
 
 
-def test_modules_whose_warnings_are_all_diagnostics_stay_that_way() -> None:
-    """A new decline in these modules must use `report`, or no client sees it."""
-    for name in ("extensions", "skills", "profiles", "hooks", "logs"):
-        text = (SRC / f"{name}.py").read_text()
-        assert not re.search(r"_logger\.(warning|error)\(", text), name
+# Plain warnings reviewed as outside the rule in docs/diagnostics.md: failures
+# of the work during a turn, protocol refusals, exits before `ready`, the TUI,
+# and files nobody named. A new event belongs here only if it is one of those.
+NOT_DIAGNOSTICS = {
+    "bash_output_spilled", "bash_output_truncated", "bash_sigkill_escalated", "bash_timeout",
+    "bash_unkillable", "compaction_failed", "host_request_timeout", "model_unknown",
+    "model_unroutable", "provider_retry", "provider_stream_failed", "rpc_client_frame_too_long",
+    "rpc_command_failed", "rpc_command_unknown", "rpc_line_too_long", "rpc_outbox_full",
+    "rpc_prompt_failed", "rpc_write_failed", "session_scan_empty", "session_scan_headerless",
+    "session_scan_unreadable", "session_scan_version", "startup_cancelled_by_hook",
+    "startup_model_unregistered", "startup_profile_invalid", "startup_profile_unknown",
+    "subagent_event_relay_failed", "subagent_forward_link_failed", "subagent_timeout",
+    "subagent_transcript_failed", "tool_args_invalid", "tool_args_unusable",
+    "tool_call_args_unparseable", "tool_call_repeated", "tool_calls_truncated", "tool_failed",
+    "tool_not_found", "tool_result_image_dropped", "tool_result_truncated", "tui_command_failed",
+    "tui_turn_failed", "turn_interrupted",
+}
+
+_PLAIN = re.compile(r'_logger\.(?:warning|error|exception|log)\(\s*(?:logging\.\w+,\s*)?"([a-z_]+)')
 
 
+def test_every_plain_warning_is_one_reviewed_as_not_a_diagnostic() -> None:
+    """A new decline must use `report`, or no client sees it."""
+    found = {
+        (str(path.relative_to(SRC)), event)
+        for path in SRC.rglob("*.py")
+        for event in _PLAIN.findall(path.read_text())
+    }
+    assert sorted(f for f in found if f[1] not in NOT_DIAGNOSTICS) == []
 _BAD_SUBAGENT = '''
 from midge.subagents import subagent
 
@@ -341,3 +371,40 @@ async def test_reload_validates_sub_agents_as_startup_does(tmp_path: Path) -> No
 
     assert _events(controls.diagnostics) == ["subagent_reasoning_effort_invalid"]
     assert "spawn_explore" not in controls.agent.tools
+
+
+def test_an_exception_message_is_capped_by_payload_chars() -> None:
+    set_message_cap(10)
+    try:
+        fields = failure(ValueError("x" * 25))
+    finally:
+        set_message_cap(0)
+    assert fields == {"error": "ValueError", "message": "xxxxxxxxxx… (truncated, 15 chars)"}
+
+
+def test_a_sub_agent_diagnostic_names_it_as_subagent(sink: Diagnostics) -> None:
+    from midge.subagents import subagent
+    from midge.subagents import validate as validate_subagents
+    from midge.tools import ToolRegistry
+
+    @subagent(description="d", prompt="p", tools=("nope",))
+    async def explore(question: str) -> str:
+        """Open."""
+        return question
+
+    emit(validate_subagents(ToolRegistry([explore])))
+    assert sink.retained()[0].diagnostic.fields["subagent"] == "explore"
+
+
+async def test_a_session_start_failure_clears_when_the_extensions_reload(tmp_path: Path) -> None:
+    ext, skills = tmp_path / "ext", tmp_path / "skills"
+    ext.mkdir()
+    skills.mkdir()
+    controls = _controls(ext, skills)
+    with controls.diagnostics.loading("extensions", replace=False):
+        report(_logger, "hook_handler_failed", hook="starter")
+    assert _events(controls.diagnostics) == ["hook_handler_failed"]
+
+    await controls.reload(["extensions"])
+
+    assert controls.diagnostics.retained() == []

@@ -36,14 +36,17 @@ supplied without knowing the event:
 | Field | Subject |
 |---|---|
 | `path` | A file or directory, whenever the subject is one |
-| `profile`, `tool`, `hook`, `skill`, `agent`, `model`, `provider` | The named thing (`agent` is a sub-agent) |
+| `profile`, `tool`, `hook`, `skill`, `subagent`, `model`, `provider` | The named thing |
 | `session` | The transcript file |
 
 A diagnostic about a profile, hook or skill also carries the `path` of the file that declared it.
-Some events keep an older field beside the conventional one (`name`, `source`, `dir`, `recorded`).
-The conventional field is the one to read.
+Some events keep an older field beside the conventional one (`name`, `source`, `dir`, `recorded`,
+and `agent` on `subagent_*` events, which is the sub-agent's name). The conventional field is the
+one to read. The top-level `agent` key is different: it says which sub-agent *reported* the
+diagnostic, not what it is about.
 
-**A failure** is described by `error` (the exception's type) and `message` (its text on one line).
+**A failure** is described by `error` (the exception's type) and `message` (its text on one line,
+capped at `[log] payload_chars`, as a DEBUG payload is).
 
 Event names are part of the [RPC contract](rpc.md#compatibility): a new event is additive, and
 renaming or removing one is a protocol version bump. Fields may be added.
@@ -73,8 +76,11 @@ objects instead; the entrypoint passes them to `config.emit`, which reports each
 - **Loading a target** (`extensions`, which covers profiles and sub-agents, or `skills`) collects
   what it reports. Loading that target again, at a `reload`, replaces them. A file that was fixed
   stops being reported, and a reload of one target leaves the other's alone.
+- **A failing `session_start` handler** belongs to its extension, so it is held with the
+  `extensions` target and cleared when the extensions reload. `session_start` does not run again,
+  so the reload cannot tell whether the handler is fixed.
 - **Other startup diagnostics** concern inputs nothing re-reads (configuration, the model registry,
-  the session that was resumed, a `session_start` hook), so they stay.
+  the session that was resumed), so they stay.
 - **Runtime diagnostics** are delivered and not retained.
 
 The entrypoint binds one `Diagnostics` around the whole process. Startup lasts until the RPC server

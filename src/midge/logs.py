@@ -26,7 +26,7 @@ import sys
 from urllib.parse import urlsplit
 
 from midge.config import DEFAULT_PAYLOAD_CHARS, LogConfig
-from midge.diagnostics import report
+from midge.diagnostics import report, set_message_cap
 
 _FORMAT = "%(asctime)s %(levelname)-7s %(name)s %(message)s"
 
@@ -68,6 +68,7 @@ def configure(
     handler.setFormatter(logging.Formatter(_FORMAT))
 
     _payload_cap = log.payload_chars
+    set_message_cap(log.payload_chars)
     level, bad_level = _level(log.level)
     openai_level, bad_openai = _level(log.openai_level)
 

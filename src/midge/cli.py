@@ -473,7 +473,7 @@ def _main(argv: list[str] | None, sink: Diagnostics) -> None:
     active = model_registry.provider_for(model) if model_registry else client.provider
     notices = [*trust_notices, *(n for n in (active.credential_problem(),) if n)]
     if notices:
-        _logger.warning("provider_credential_missing provider=%s", active.name)
+        report(_logger, "provider_credential_missing", provider=active.name)
     agent = Agent(
         client=client,
         model=model,
@@ -521,7 +521,10 @@ def _main(argv: list[str] | None, sink: Diagnostics) -> None:
     )
 
     async def _start() -> None:
-        result = await hooks.emit(SessionStart(path=session_path))
+        # Under the extensions target: a failing `session_start` handler belongs
+        # to an extension, so reloading the extensions clears it with the rest.
+        with sink.loading("extensions", replace=False):
+            result = await hooks.emit(SessionStart(path=session_path))
         if isinstance(result, CancelResult) and result.cancel:
             if controls.session is not None:
                 controls.session.close()

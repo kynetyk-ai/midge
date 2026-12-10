@@ -337,6 +337,7 @@ def validate(
                         "agent": spec.name,
                         "model": spec.model,
                         "registered": ",".join(models.names()),
+                        "subagent": spec.name,
                     },
                     "error",
                 )
@@ -348,7 +349,7 @@ def validate(
             diagnostics.append(
                 Diagnostic(
                     "subagent_reasoning_effort_invalid",
-                    {"agent": spec.name, "value": repr(effort)},
+                    {"agent": spec.name, "value": repr(effort), "subagent": spec.name},
                     "error",
                 )
             )
@@ -359,13 +360,15 @@ def validate(
             diagnostics.append(
                 Diagnostic(
                     "subagent_max_output_tokens_invalid",
-                    {"agent": spec.name, "value": repr(cap)},
+                    {"agent": spec.name, "value": repr(cap), "subagent": spec.name},
                     "error",
                 )
             )
             continue
         diagnostics.extend(
-            Diagnostic("subagent_tool_unknown", {"agent": spec.name, "tool": wanted})
+            Diagnostic(
+                "subagent_tool_unknown", {"agent": spec.name, "tool": wanted, "subagent": spec.name}
+            )
             for wanted in spec.tools
             if wanted not in registry
         )
