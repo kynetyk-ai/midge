@@ -46,7 +46,17 @@ async def bash(command: str, timeout: int | None = None) -> str:
         raise TimeoutError(f"Command timed out after {timeout_s}s") from None
     except asyncio.CancelledError:
         _logger.info("bash_cancelled pid=%d", proc.pid)
-        await _terminate(proc)
+        # Shielded cleanup task: repeated cancellation (RPC cancel/shutdown
+        # while cleanup is in flight) must not make cleanup return early.
+        cleanup = asyncio.ensure_future(_terminate(proc))
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                # Repeated cancellation of the outer task; cleanup itself is
+                # shielded. If the cleanup task is cancelled directly (event
+                # loop shutdown), the done-check above exits the loop.
+                continue
         raise
 
     output = stdout_b.decode("utf-8", errors="replace")

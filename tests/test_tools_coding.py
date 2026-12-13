@@ -356,24 +356,33 @@ async def test_bash_cancellation_reaps_sigterm_ignoring_process(tmp_path: Path, 
     )
     command = "exec " + shlex.join([sys.executable, "-c", script, str(marker)])
     pgid: int | None = None
+    sigterm_sent = asyncio.Event()
+    real_kill_group = bash_mod._kill_group
+
+    def spy_kill_group(pid, sig):
+        if sig == signal.SIGTERM:
+            sigterm_sent.set()
+        real_kill_group(pid, sig)
+
+    monkeypatch.setattr(bash_mod, "_kill_group", spy_kill_group)
     try:
-        for _ in range(2):  # repeated cancellation
-            marker.unlink(missing_ok=True)
-            task = asyncio.create_task(bash.invoke({"command": command}))
-            for _ in range(100):
-                if marker.exists():
-                    break
-                await asyncio.sleep(0.05)
-            assert marker.exists(), "child never became ready"
-            pgid = int(marker.read_text())
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            for _ in range(100):
-                if not bash_mod._group_alive(pgid):
-                    break
-                await asyncio.sleep(0.05)
-            assert not bash_mod._group_alive(pgid), "process group survived cancellation cleanup"
+        task = asyncio.create_task(bash.invoke({"command": command}))
+        for _ in range(100):
+            if marker.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert marker.exists(), "child never became ready"
+        pgid = int(marker.read_text())
+        task.cancel()
+        await asyncio.wait_for(sigterm_sent.wait(), timeout=5)
+        task.cancel()  # repeated cancellation while cleanup is in flight
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(100):
+            if not bash_mod._group_alive(pgid):
+                break
+            await asyncio.sleep(0.05)
+        assert not bash_mod._group_alive(pgid), "process group survived cancellation cleanup"
     finally:
         if pgid is not None:
             with contextlib.suppress(ProcessLookupError):
