@@ -392,32 +392,47 @@ async def test_bash_cancellation_reaps_sigterm_ignoring_process(
 async def test_bash_promptly_exiting_leader_descendant_finishes_in_grace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import os
     import shlex
+    import signal
     import sys
 
     bash_mod = sys.modules["midge.tools.coding.bash"]
     monkeypatch.setattr(bash_mod, "_KILL_GRACE_S", 0.6)
-    marker = tmp_path / "done"
+    ready = tmp_path / "ready"
+    done = tmp_path / "done"
     script = (
-        "import signal, sys, time\n"
+        "import os, signal, sys, time\n"
         "def h(*a):\n"
         "    time.sleep(0.2)\n"
-        "    open(sys.argv[1], 'w').write('ok')\n"
+        "    open(sys.argv[2], 'w').write('ok')\n"
         "signal.signal(signal.SIGTERM, h)\n"
+        "open(sys.argv[1], 'w').write(str(os.getpgrp()))\n"
         "time.sleep(60)\n"
     )
     # Leader exits immediately; descendant traps SIGTERM, needs 0.2s to clean up.
-    command = f"({shlex.join([sys.executable, '-c', script, str(marker)])}) & exit 0"
+    command = f"({shlex.join([sys.executable, '-c', script, str(ready), str(done)])}) & exit 0"
+    pgid: int | None = None
     task = asyncio.create_task(bash.invoke({"command": command}))
-    await asyncio.sleep(0.1)  # leader exited; communicate still blocked by descendant's pipe
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    for _ in range(100):
-        if marker.exists():
-            break
-        await asyncio.sleep(0.05)
-    assert marker.exists(), "descendant was killed before finishing within the grace period"
+    try:
+        for _ in range(100):
+            if ready.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert ready.exists(), "descendant never became ready"
+        pgid = int(ready.read_text())
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(100):
+            if done.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert done.exists(), "descendant was killed before finishing within the grace period"
+    finally:
+        if pgid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pgid, signal.SIGKILL)
 
 
 async def test_bash_timeout_then_cancellation_still_cleans_up(
