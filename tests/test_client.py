@@ -452,8 +452,11 @@ async def test_a_rate_limit_without_a_hint_falls_back_to_the_backoff(
     assert 0 <= delay <= 0.01
 
 
+@pytest.mark.parametrize("fraction", [0.25, 0.75])
 async def test_the_backoff_is_jittered(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    fraction: float,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Full jitter: a random point inside the window rather than its endpoint.
     # The log rounds delays to two decimals, so it cannot distinguish a draw
@@ -477,7 +480,7 @@ async def test_the_backoff_is_jittered(
         requested.append(seconds)
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(random, "uniform", lambda a, b: (a + b) / 2)
+    monkeypatch.setattr(random, "uniform", lambda a, b, f=fraction: a + f * (b - a))
 
     with caplog.at_level(logging.WARNING, logger="midge.client"):
         await _run(client)
@@ -485,7 +488,7 @@ async def test_the_backoff_is_jittered(
     ceilings = [0.02, 0.04, 0.08]
     assert [source for _, source in _waits(caplog)] == ["backoff"] * 3
     assert provider.attempts == 4
-    assert requested == pytest.approx([0.01, 0.02, 0.04])
+    assert requested == pytest.approx([f * c for f, c in zip([fraction] * 3, ceilings, strict=True)])
     assert all(0 <= delay < c for delay, c in zip(requested, ceilings, strict=True))
 
 
