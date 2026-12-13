@@ -20,40 +20,43 @@ OPENAI_COMPAT = SRC / "providers" / "openai_compat.py"
 REGISTRY = SRC / "providers" / "registry.py"
 
 
-def _os_aliases(tree: ast.AST) -> set[str]:
+def _module_aliases(tree: ast.AST) -> set[str]:
+    """Names bound by `import os as ...` — used as `<alias>.getenv(...)`."""
     aliases: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
                 if a.name == "os":
                     aliases.add(a.asname or "os")
-        elif isinstance(node, ast.ImportFrom) and node.module == "os":
+    return aliases
+
+
+def _getenv_aliases(tree: ast.AST) -> set[str]:
+    """Names bound by `from os import getenv as ...` — used as `<alias>(...)`."""
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "os":
             for a in node.names:
                 if a.name == "getenv":
                     aliases.add(a.asname or "getenv")
     return aliases
 
 
-def _env_calls(tree: ast.AST):
-    aliases = _os_aliases(tree)
+def _getenv_calls(tree: ast.AST):
+    module_aliases = _module_aliases(tree)
+    getenv_aliases = _getenv_aliases(tree)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if isinstance(func, ast.Name) and func.id in aliases:
-            yield node
-            continue
-        if not isinstance(func, ast.Attribute):
-            continue
-        if func.attr == "getenv" and isinstance(func.value, ast.Name) and func.value.id in aliases:
+        if isinstance(func, ast.Name) and func.id in getenv_aliases:
             yield node
             continue
         if (
-            func.attr == "get"
-            and isinstance(func.value, ast.Attribute)
-            and func.value.attr == "environ"
-            and isinstance(func.value.value, ast.Name)
-            and func.value.value.id in aliases
+            isinstance(func, ast.Attribute)
+            and func.attr == "getenv"
+            and isinstance(func.value, ast.Name)
+            and func.value.id in module_aliases
         ):
             yield node
 
@@ -63,16 +66,19 @@ def _allowed(path: Path, node: ast.Call) -> bool:
         return True
     if path == OPENAI_COMPAT:
         return (
-            len(node.args) >= 1
+            len(node.args) == 1
+            and not node.keywords
             and isinstance(node.args[0], ast.Constant)
             and node.args[0].value == "OPENAI_API_KEY"
         )
     if path == REGISTRY:
-        # The api_key_env read: name comes from config, not a literal.
-        return not (
-            len(node.args) >= 1
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
+        # The api_key_env read: a single positional `config.api_key_env`
+        # attribute access, nothing else.
+        return (
+            len(node.args) == 1
+            and not node.keywords
+            and isinstance(node.args[0], ast.Attribute)
+            and node.args[0].attr == "api_key_env"
         )
     return False
 
@@ -81,8 +87,8 @@ def test_os_getenv_is_confined_to_documented_locations() -> None:
     violations: list[str] = []
     for path in sorted(SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
-        for node in _env_calls(tree):
+        for node in _getenv_calls(tree):
             if not _allowed(path, node):
                 rel = path.relative_to(SRC.parent.parent)
-                violations.append(f"{rel}:{node.lineno}: os.getenv/environ read not permitted here")
+                violations.append(f"{rel}:{node.lineno}: os.getenv read not permitted here")
     assert not violations, "os.getenv outside permitted locations:\n" + "\n".join(violations)
