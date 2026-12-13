@@ -46,7 +46,7 @@ async def bash(command: str, timeout: int | None = None) -> str:
         raise TimeoutError(f"Command timed out after {timeout_s}s") from None
     except asyncio.CancelledError:
         _logger.info("bash_cancelled pid=%d", proc.pid)
-        _kill_group(proc.pid, signal.SIGTERM)
+        await _terminate(proc)
         raise
 
     output = stdout_b.decode("utf-8", errors="replace")
@@ -60,19 +60,38 @@ def _kill_group(pid: int, sig: int) -> None:
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
     """A child that ignores SIGTERM would otherwise hang the turn forever:
-    the old code awaited `proc.wait()` unbounded after a single SIGTERM."""
+    the old code awaited `proc.wait()` unbounded after a single SIGTERM.
+
+    Bounded: SIGTERM, grace, SIGKILL, grace — and the group is checked after
+    the leader exits, because the leader may exit on SIGTERM while a same-group
+    descendant (which ignores it) outlives it. Processes that left the group
+    are not our business.
+    """
     _kill_group(proc.pid, signal.SIGTERM)
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_S)
-    except TimeoutError:
+    await _wait_bounded(proc)
+    if _group_alive(proc.pid):
         _logger.warning("bash_sigkill_escalated pid=%d grace=%.1f", proc.pid, _KILL_GRACE_S)
         _kill_group(proc.pid, signal.SIGKILL)
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_S)
-        except TimeoutError:
-            # Survived SIGKILL — uninterruptible sleep, or the group leader is
-            # gone and the child reparented. Nothing left to try.
-            _logger.error("bash_unkillable pid=%d", proc.pid)
+        await _wait_bounded(proc)
+    if _group_alive(proc.pid):
+        # Survived SIGKILL — uninterruptible sleep, or the group leader is
+        # gone and the child reparented. Nothing left to try.
+        _logger.error("bash_unkillable pid=%d", proc.pid)
+
+
+async def _wait_bounded(proc: asyncio.subprocess.Process) -> None:
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_S)
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _format_output(output: str, returncode: int) -> str:

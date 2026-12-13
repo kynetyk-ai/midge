@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -334,3 +336,45 @@ async def test_a_spill_file_says_midge(tmp_path: Path) -> None:
     # #108: the model is shown this path, and it named the project midge was ported from.
     out = await bash.invoke({"command": "seq 1 20000"})  # past the 50 KB spill threshold
     assert "/midge_bash_" in out and "pi_bash_" not in out
+
+
+async def test_bash_cancellation_reaps_sigterm_ignoring_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import shlex
+    import signal
+    import sys
+
+    bash_mod = sys.modules["midge.tools.coding.bash"]
+
+    monkeypatch.setattr(bash_mod, "_KILL_GRACE_S", 0.2)
+    marker = tmp_path / "ready"
+    script = (
+        "import os, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "open(sys.argv[1], 'w').write(str(os.getpgrp()))\n"
+        "time.sleep(60)\n"
+    )
+    command = "exec " + shlex.join([sys.executable, "-c", script, str(marker)])
+    pgid: int | None = None
+    try:
+        for _ in range(2):  # repeated cancellation
+            marker.unlink(missing_ok=True)
+            task = asyncio.create_task(bash.invoke({"command": command}))
+            for _ in range(100):
+                if marker.exists():
+                    break
+                await asyncio.sleep(0.05)
+            assert marker.exists(), "child never became ready"
+            pgid = int(marker.read_text())
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            for _ in range(100):
+                if not bash_mod._group_alive(pgid):
+                    break
+                await asyncio.sleep(0.05)
+            assert not bash_mod._group_alive(pgid), "process group survived cancellation cleanup"
+    finally:
+        if pgid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pgid, signal.SIGKILL)
