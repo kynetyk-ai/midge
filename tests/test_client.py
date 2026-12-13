@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections.abc import AsyncGenerator, AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -451,12 +452,16 @@ async def test_a_rate_limit_without_a_hint_falls_back_to_the_backoff(
     assert 0 <= delay <= 0.01
 
 
-async def test_the_backoff_is_jittered(caplog: pytest.LogCaptureFixture) -> None:
+async def test_the_backoff_is_jittered(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Full jitter: a random point inside the window rather than its endpoint.
-    # The old policy returned the endpoint exactly every time, so `< ceiling` is
-    # what separates the two — and for a continuous uniform draw it is certain.
+    # The log rounds delays to two decimals, so it cannot distinguish a draw
+    # from the ceiling — observe the actual requested sleeps instead, and pin
+    # the draw with controlled randomness. If jitter is removed the draws are
+    # never requested and the recorded delays are the ceilings exactly.
     client = Client(retry_base_delay=0.02, max_attempts=4)
-    install(
+    provider = install_provider(
         client,
         [
             [_status_error(503)],
@@ -466,14 +471,22 @@ async def test_the_backoff_is_jittered(caplog: pytest.LogCaptureFixture) -> None
         ],
     )
 
+    requested: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        requested.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(random, "uniform", lambda a, b: (a + b) / 2)
+
     with caplog.at_level(logging.WARNING, logger="midge.client"):
         await _run(client)
 
-    waits = _waits(caplog)
     ceilings = [0.02, 0.04, 0.08]
-    assert [source for _, source in waits] == ["backoff"] * 3
-    assert all(0 <= delay <= c for (delay, _), c in zip(waits, ceilings, strict=True))
-    assert any(delay < c for (delay, _), c in zip(waits, ceilings, strict=True))
+    assert [source for _, source in _waits(caplog)] == ["backoff"] * 3
+    assert provider.attempts == 4
+    assert requested == pytest.approx([0.01, 0.02, 0.04])
+    assert all(0 <= delay < c for delay, c in zip(requested, ceilings, strict=True))
 
 
 async def test_the_ceiling_also_caps_the_backoff(
