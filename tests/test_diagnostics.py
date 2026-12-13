@@ -325,7 +325,7 @@ async def test_an_unchanged_broken_profile_is_retained_once(tmp_path: Path) -> N
 # and files nobody named. A new event belongs here only if it is one of those.
 NOT_DIAGNOSTICS = {
     "bash_output_spilled", "bash_output_truncated", "bash_sigkill_escalated", "bash_timeout",
-    "bash_unkillable", "compaction_failed", "host_request_timeout", "model_unknown",
+    "bash_unkillable", "bash_group_present", "compaction_failed", "host_request_timeout", "model_unknown",
     "model_unroutable", "provider_retry", "provider_stream_failed", "rpc_client_frame_too_long",
     "rpc_command_failed", "rpc_command_unknown", "rpc_line_too_long", "rpc_outbox_full",
     "rpc_prompt_failed", "rpc_write_failed", "session_scan_empty", "session_scan_headerless",

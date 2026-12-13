@@ -16,6 +16,7 @@ _MAX_LINES = 2000
 _MAX_BYTES = 50_000
 _DEFAULT_TIMEOUT = 60
 _KILL_GRACE_S = 2.0
+_POLL_S = 0.05
 
 
 @tool
@@ -42,15 +43,37 @@ async def bash(command: str, timeout: int | None = None) -> str:
         stdout_b, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
     except TimeoutError:
         _logger.warning("bash_timeout pid=%d timeout=%d", proc.pid, timeout_s)
-        await _terminate(proc)
+        observed_cancel = await _cleanup_cancellation_resistant(proc)
+        if observed_cancel is not None:
+            raise observed_cancel from None
         raise TimeoutError(f"Command timed out after {timeout_s}s") from None
     except asyncio.CancelledError:
         _logger.info("bash_cancelled pid=%d", proc.pid)
-        _kill_group(proc.pid, signal.SIGTERM)
+        await _cleanup_cancellation_resistant(proc)
         raise
 
     output = stdout_b.decode("utf-8", errors="replace")
     return _format_output(output, proc.returncode or 0)
+
+
+async def _cleanup_cancellation_resistant(
+    proc: asyncio.subprocess.Process,
+) -> asyncio.CancelledError | None:
+    """Run _terminate shielded. Returns an observed CancelledError if cancellation
+    arrived while cleanup was in flight; otherwise None."""
+    cleanup = asyncio.ensure_future(_terminate(proc))
+    observed: asyncio.CancelledError | None = None
+    while not cleanup.done():
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError as exc:
+            observed = observed or exc
+            continue
+    if cleanup.cancelled():
+        return observed
+    if observed is not None:
+        return observed
+    return None
 
 
 def _kill_group(pid: int, sig: int) -> None:
@@ -59,20 +82,60 @@ def _kill_group(pid: int, sig: int) -> None:
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
-    """A child that ignores SIGTERM would otherwise hang the turn forever:
-    the old code awaited `proc.wait()` unbounded after a single SIGTERM."""
+    """Bounded: SIGTERM, grace (waiting for group disappearance), SIGKILL, grace.
+
+    The leader may exit on SIGTERM while a same-group descendant (which may
+    ignore it) outlives it, so we wait for the process group to disappear up to
+    the grace deadline, reaping the leader in the meantime.
+    """
     _kill_group(proc.pid, signal.SIGTERM)
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_S)
-    except TimeoutError:
+    await _wait_group_gone(proc, _KILL_GRACE_S)
+    if _group_alive(proc.pid):
         _logger.warning("bash_sigkill_escalated pid=%d grace=%.1f", proc.pid, _KILL_GRACE_S)
         _kill_group(proc.pid, signal.SIGKILL)
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_S)
-        except TimeoutError:
-            # Survived SIGKILL — uninterruptible sleep, or the group leader is
-            # gone and the child reparented. Nothing left to try.
+        await _wait_group_gone(proc, _KILL_GRACE_S)
+    if _group_alive(proc.pid):
+        # Leader may already be reaped; the group can still exist as a zombie
+        # or reparented straggler. State only what we know.
+        if proc.returncode is not None:
+            _logger.error("bash_group_present pid=%d leader_reaped=True", proc.pid)
+        else:
             _logger.error("bash_unkillable pid=%d", proc.pid)
+
+
+async def _wait_group_gone(proc: asyncio.subprocess.Process, grace_s: float) -> None:
+    """Wait until the process group is gone or the deadline passes.
+
+    A dead leader must not skip the remaining grace while a same-group
+    descendant can still finish. `proc.returncode` is set by asyncio's
+    subprocess watcher after it reaps the leader.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + grace_s
+    while True:
+        if not _group_alive(proc.pid):
+            # Give the watcher a moment to set returncode.
+            remaining = deadline - loop.time()
+            if remaining > 0 and proc.returncode is None:
+                try:
+                    await asyncio.sleep(min(remaining, _POLL_S))
+                except asyncio.CancelledError:
+                    raise
+            return
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return
+        await asyncio.sleep(min(remaining, _POLL_S))
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _format_output(output: str, returncode: int) -> str:

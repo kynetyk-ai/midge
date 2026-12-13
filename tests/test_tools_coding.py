@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -189,9 +191,7 @@ async def test_bash_timeout_kills_process() -> None:
 
 
 async def test_bash_tail_truncates_long_output() -> None:
-    out = await bash.invoke(
-        {"command": "for i in $(seq 1 3000); do echo line$i; done"}
-    )
+    out = await bash.invoke({"command": "for i in $(seq 1 3000); do echo line$i; done"})
     assert "truncated" in out
     assert "line3000" in out
     assert "line1\n" not in out
@@ -334,3 +334,154 @@ async def test_a_spill_file_says_midge(tmp_path: Path) -> None:
     # #108: the model is shown this path, and it named the project midge was ported from.
     out = await bash.invoke({"command": "seq 1 20000"})  # past the 50 KB spill threshold
     assert "/midge_bash_" in out and "pi_bash_" not in out
+
+
+async def test_bash_cancellation_reaps_sigterm_ignoring_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import shlex
+    import signal
+    import sys
+
+    bash_mod = sys.modules["midge.tools.coding.bash"]
+
+    monkeypatch.setattr(bash_mod, "_KILL_GRACE_S", 0.2)
+    marker = tmp_path / "ready"
+    script = (
+        "import os, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "open(sys.argv[1], 'w').write(str(os.getpgrp()))\n"
+        "time.sleep(60)\n"
+    )
+    command = "exec " + shlex.join([sys.executable, "-c", script, str(marker)])
+    pgid: int | None = None
+    sigterm_sent = asyncio.Event()
+    real_kill_group = bash_mod._kill_group
+
+    def spy_kill_group(pid, sig):
+        if sig == signal.SIGTERM:
+            sigterm_sent.set()
+        real_kill_group(pid, sig)
+
+    monkeypatch.setattr(bash_mod, "_kill_group", spy_kill_group)
+    try:
+        task = asyncio.create_task(bash.invoke({"command": command}))
+        for _ in range(100):
+            if marker.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert marker.exists(), "child never became ready"
+        pgid = int(marker.read_text())
+        task.cancel()
+        await asyncio.wait_for(sigterm_sent.wait(), timeout=5)
+        task.cancel()  # repeated cancellation while cleanup is in flight
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(100):
+            if not bash_mod._group_alive(pgid):
+                break
+            await asyncio.sleep(0.05)
+        assert not bash_mod._group_alive(pgid), "process group survived cancellation cleanup"
+    finally:
+        if pgid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pgid, signal.SIGKILL)
+
+
+async def test_bash_promptly_exiting_leader_descendant_finishes_in_grace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import shlex
+    import signal
+    import sys
+
+    bash_mod = sys.modules["midge.tools.coding.bash"]
+    monkeypatch.setattr(bash_mod, "_KILL_GRACE_S", 0.6)
+    ready = tmp_path / "ready"
+    done = tmp_path / "done"
+    script = (
+        "import os, signal, sys, time\n"
+        "def h(*a):\n"
+        "    time.sleep(0.2)\n"
+        "    open(sys.argv[2], 'w').write('ok')\n"
+        "signal.signal(signal.SIGTERM, h)\n"
+        "open(sys.argv[1], 'w').write(str(os.getpgrp()))\n"
+        "time.sleep(60)\n"
+    )
+    # Leader exits immediately; descendant traps SIGTERM, needs 0.2s to clean up.
+    command = f"({shlex.join([sys.executable, '-c', script, str(ready), str(done)])}) & exit 0"
+    pgid: int | None = None
+    task = asyncio.create_task(bash.invoke({"command": command}))
+    try:
+        for _ in range(100):
+            if ready.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert ready.exists(), "descendant never became ready"
+        pgid = int(ready.read_text())
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(100):
+            if done.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert done.exists(), "descendant was killed before finishing within the grace period"
+    finally:
+        if pgid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pgid, signal.SIGKILL)
+
+
+async def test_bash_timeout_then_cancellation_still_cleans_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import shlex
+    import signal
+    import sys
+
+    bash_mod = sys.modules["midge.tools.coding.bash"]
+    monkeypatch.setattr(bash_mod, "_KILL_GRACE_S", 0.3)
+    marker = tmp_path / "ready"
+    script = (
+        "import os, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "open(sys.argv[1], 'w').write(str(os.getpgrp()))\n"
+        "time.sleep(60)\n"
+    )
+    command = "exec " + shlex.join([sys.executable, "-c", script, str(marker)])
+    sigterm_sent = asyncio.Event()
+    real_kill_group = bash_mod._kill_group
+
+    def spy_kill_group(pid, sig):
+        if sig == signal.SIGTERM:
+            sigterm_sent.set()
+        real_kill_group(pid, sig)
+
+    monkeypatch.setattr(bash_mod, "_kill_group", spy_kill_group)
+    try:
+        task = asyncio.create_task(bash.invoke({"command": command, "timeout": 1}))
+        for _ in range(100):
+            if marker.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert marker.exists(), "child never became ready"
+        pgid = int(marker.read_text())
+        await asyncio.wait_for(sigterm_sent.wait(), timeout=5)
+        task.cancel()  # cancellation immediately after timeout cleanup sends SIGTERM
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(100):
+            if not bash_mod._group_alive(pgid):
+                break
+            await asyncio.sleep(0.05)
+        assert not bash_mod._group_alive(pgid), (
+            "process group survived timeout+cancellation cleanup"
+        )
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            if marker.exists():
+                os.killpg(int(marker.read_text()), signal.SIGKILL)
