@@ -488,7 +488,7 @@ async def test_the_backoff_is_jittered(
     ceilings = [0.02, 0.04, 0.08]
     assert [source for _, source in _waits(caplog)] == ["backoff"] * 3
     assert provider.attempts == 4
-    assert requested == pytest.approx([f * c for f, c in zip([fraction] * 3, ceilings, strict=True)])
+    assert requested == pytest.approx([fraction * ceiling for ceiling in ceilings])
     assert all(0 <= delay < c for delay, c in zip(requested, ceilings, strict=True))
 
 
