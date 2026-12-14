@@ -28,7 +28,7 @@ pytest-asyncio = "^1.5"
 ruff = "^0.17"
 pyright = "^1.1.414"
 textual = ">=8.2.8,<9.0.0"
-types-pyyaml = "^6.0.12.20261122"
+types-pyyaml = "^6.0.12.20261206"
 
 [build-system]
 requires = ["poetry-core>=2.0.0"]
